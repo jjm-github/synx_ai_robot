@@ -4,7 +4,6 @@ import html as html_lib
 import json
 import re
 import shutil
-import subprocess
 import time
 import uuid
 from datetime import date, datetime, timedelta
@@ -15,6 +14,7 @@ import requests
 from PIL import Image
 
 import comfy_server
+import console_log
 import db
 import doc_flow
 import fs_tools
@@ -2540,16 +2540,15 @@ def _execute_tool(name: str, args: dict[str, Any], images: list[dict[str, Any]],
             return {"error": "empty command"}, [], None
         cwd = str(args.get("cwd") or "").strip() or None
         timeout = max(1, min(600, int(args.get("timeout") or 120)))
-        try:
-            cp = subprocess.run(command, shell=True, cwd=cwd, capture_output=True,
-                                text=True, errors="replace", timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": f"timeout after {timeout}s"}, [], None
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}, [], None
-        return {"ok": cp.returncode == 0, "returncode": cp.returncode,
-                "stdout": (cp.stdout or "")[-12000:],
-                "stderr": (cp.stderr or "")[-12000:]}, [], None
+        cp = console_log.run_command(command, shell=True, cwd=cwd,
+                                     timeout=timeout, label="run_shell")
+        if cp.get("error") and cp.get("returncode") is None:
+            return {"ok": False, "error": cp["error"]}, [], None
+        return {"ok": cp.get("ok"), "returncode": cp.get("returncode"),
+                "stdout": (cp.get("stdout") or "")[-12000:],
+                "stderr": (cp.get("stderr") or "")[-12000:],
+                "elapsed_sec": cp.get("elapsed_sec"),
+                **({"error": cp["error"]} if cp.get("error") else {})}, [], None
     if name == "comfyui_status":
         return comfy_server.status(), [], None
     if name == "comfyui_start":
@@ -3088,15 +3087,69 @@ def _execute_tool(name: str, args: dict[str, Any], images: list[dict[str, Any]],
         if binary not in ("ffmpeg", "ffprobe"):
             return {"error": "binary must be ffmpeg or ffprobe"}, [], None
         argv = [binary] + [str(x) for x in (args.get("args") or [])]
-        try:
-            cp = subprocess.run(argv, capture_output=True, text=True,
-                                timeout=int(args.get("timeout_sec") or 600))
-            return {"ok": cp.returncode == 0, "returncode": cp.returncode,
-                    "stdout": (cp.stdout or "")[-12000:],
-                    "stderr": (cp.stderr or "")[-12000:]}, [], None
-        except Exception as exc:
-            return {"error": str(exc)}, [], None
+        cp = console_log.run_command(argv, timeout=float(args.get("timeout_sec") or 600),
+                                     label=binary)
+        if cp.get("error") and cp.get("returncode") is None:
+            return {"error": cp["error"]}, [], None
+        return {"ok": cp.get("ok"), "returncode": cp.get("returncode"),
+                "stdout": (cp.get("stdout") or "")[-12000:],
+                "stderr": (cp.get("stderr") or "")[-12000:],
+                "elapsed_sec": cp.get("elapsed_sec"),
+                **({"error": cp["error"]} if cp.get("error") else {})}, [], None
     return {"error": "unknown tool " + name}, [], None
+
+
+def _artifact_events(result: Any, tool_name: str = "",
+                     args: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Turn a successful tool result into human-readable artifact events.
+
+    The chat table uses these events to show created shots, assets and
+    published versions explicitly instead of hiding them inside tool JSON.
+    """
+    if not isinstance(result, dict) or result.get("error"):
+        return []
+    out: list[dict[str, Any]] = []
+    entity = result.get("entity")
+    if isinstance(entity, dict) and entity.get("name"):
+        kind = str(entity.get("entity_kind") or (args or {}).get("entity_kind") or "asset")
+        label = {"shot": "Шот", "sequence": "Секвенция"}.get(kind, "Ассет")
+        action = "уже существует" if result.get("exists") else "создан"
+        if kind == "sequence" and action == "создан":
+            action = "создана"
+        asset_type = entity.get("asset_type") or (args or {}).get("asset_type")
+        suffix = f" ({asset_type})" if kind == "asset" and asset_type else ""
+        out.append({
+            "type": "artifact", "artifact": kind, "name": entity.get("name"),
+            "text": f"{label} {entity.get('name')}{suffix} {action}",
+            "url": result.get("url"),
+        })
+
+    items = result.get("items")
+    if isinstance(items, list) and tool_name in ("create_shots_from_script",
+                                                "create_structure",
+                                                "shot_script.create_structure"):
+        for item in items:
+            if not isinstance(item, dict) or not item.get("name"):
+                continue
+            created = item.get("created")
+            action = "создан" if created is not False else "обновлён"
+            out.append({
+                "type": "artifact", "artifact": "shot", "name": item.get("name"),
+                "text": f"Шот {item.get('name')} {action}",
+            })
+
+    version_code = result.get("version_code")
+    if version_code and not result.get("dry_run"):
+        target = (result.get("shot") or result.get("entity")
+                  or result.get("entity_name") or result.get("task_name") or "")
+        text = f"Версия {version_code} опубликована"
+        if target:
+            text += f" · {target}"
+        out.append({
+            "type": "artifact", "artifact": "version", "name": version_code,
+            "text": text, "url": result.get("url") or result.get("synx_url"),
+        })
+    return out
 
 
 def chat_export_markdown(session_id: str = "default") -> dict[str, Any]:
@@ -3148,7 +3201,22 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
         _check_cancel(job or {})
         evt = dict(evt)
         evt["seq"] = len(stages) + 1
+        evt["ts"] = time.time()
         stages.append(evt)
+        kind = evt.get("type") or "event"
+        if kind == "stage":
+            console_log.log("stage", evt.get("text") or "",
+                            job_id=(job or {}).get("id"), session_id=session_id,
+                            step=evt.get("step"))
+        elif kind == "step_usage":
+            console_log.log("tokens",
+                            f"шаг {evt.get('step')}: вход {evt.get('input', 0)}, "
+                            f"выход {evt.get('output', 0)}",
+                            job_id=(job or {}).get("id"), session_id=session_id)
+        elif kind == "artifact":
+            console_log.log("artifact", evt.get("text") or "",
+                            job_id=(job or {}).get("id"), session_id=session_id,
+                            name=evt.get("name"))
         if progress:
             progress(evt)
 
@@ -3214,6 +3282,10 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
             result = synx_tools.create_entity(
                 ent["project"], ent["name"], ent["entity_kind"],
                 asset_type=ent.get("asset_type"), info=ent.get("info"))
+            for artifact in _artifact_events(result, "synx_create_entity",
+                                             {"entity_kind": ent["entity_kind"],
+                                              "asset_type": ent.get("asset_type")}):
+                emit(artifact)
             entity = result.get("entity") or {}
             kind_label = "Ассет" if entity.get("entity_kind") == "asset" else "Шот"
             if result.get("exists"):
@@ -3246,6 +3318,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
             result = shot_script.create_structure(
                 shot_req["project"], shot_req["script_path"],
                 location_map={}, link_locations=True, progress=emit)
+            for artifact in _artifact_events(result, "create_structure"):
+                emit(artifact)
             frames = result.get("frames_per_sequence") or {}
             lines = [f"Готово: **{result.get('sequences')}** секвенций, "
                      f"**{result.get('shots')}** шотов.",
@@ -3350,6 +3424,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
                 background=remix["background"],
                 base_version=remix.get("base_version"),
                 publish=True, progress=emit)
+            for artifact in _artifact_events(result, "publish_daily_pdf"):
+                emit(artifact)
             corrected = (f" Базовая версия: {remix.get('base_version')}." if remix.get("base_version") else "")
             content = (
                 f"Готово. Собрал PDF: {result.get('pages')} страниц, "
@@ -3385,6 +3461,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
                 version_comment="PDF: кадры по одному на страницу",
                 pdf_name=_guess_task_name(text or ""),
                 progress=emit)
+            for artifact in _artifact_events(result, "publish_images_as_version"):
+                emit(artifact)
             if result.get("dry_run"):
                 content = (f"PDF собран: {result.get('pdf')} "
                            f"({result.get('source_version')} → v{result.get('target_version')}).")
@@ -3612,15 +3690,31 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
                 else:
                     try:
                         emit({"type": "stage", "text": f"Инструмент: {name}"})
+                        console_log.log("tool", f"{name}: {json.dumps(args, ensure_ascii=False)[:600]}",
+                                        job_id=(job or {}).get("id"), session_id=session_id,
+                                        tool=name)
                         result, gen, pl = _execute_tool(name, args, images, progress=emit,
                                                         session_id=session_id)
                         generated.extend(gen)
                         if pl:
                             playlist_text = pl
+                        for artifact in _artifact_events(result, name, args):
+                            emit(artifact)
+                        if isinstance(result, dict) and result.get("error"):
+                            console_log.log("err", f"{name}: {result['error']}",
+                                            job_id=(job or {}).get("id"),
+                                            session_id=session_id, tool=name)
+                        else:
+                            console_log.log("tool", f"{name}: готово",
+                                            job_id=(job or {}).get("id"),
+                                            session_id=session_id, tool=name)
                     except ChatCancelled:
                         raise
                     except Exception as exc:
                         result = {"error": str(exc)}
+                        console_log.log("err", f"{name}: {exc}",
+                                        job_id=(job or {}).get("id"),
+                                        session_id=session_id, tool=name)
                 history.append({"role": "tool", "tool_call_id": call.get("id") or name,
                                 "content": json.dumps(result, ensure_ascii=False)[:12000]})
         if not content:
@@ -3713,9 +3807,13 @@ def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]]) -> 
            "events": [], "result": None, "error": None}
     with _JOBS_LOCK:
         _JOBS[job_id] = job
+    console_log.log("job", f"Задание {job_id}: {text[:500] or '[вложения]'}",
+                    job_id=job_id, session_id=session_id)
 
     def progress(evt: dict[str, Any]):
         with _JOBS_LOCK:
+            if "ts" not in evt:
+                evt["ts"] = time.time()
             job["events"].append(evt)
 
     def run():
@@ -3724,16 +3822,22 @@ def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]]) -> 
             with _JOBS_LOCK:
                 job["result"] = result
                 job["status"] = "done"
+            console_log.log("job", f"Задание {job_id}: готово", job_id=job_id,
+                            session_id=session_id)
         except ChatCancelled as exc:
             with _JOBS_LOCK:
                 job["status"] = "cancelled"
                 job["error"] = str(exc)
                 job["events"].append({"type": "stage", "text": "Прервано пользователем",
-                                      "seq": len(job["events"]) + 1})
+                                      "seq": len(job["events"]) + 1, "ts": time.time()})
+            console_log.log("job", f"Задание {job_id}: прервано пользователем",
+                            job_id=job_id, session_id=session_id)
         except Exception as exc:
             with _JOBS_LOCK:
                 job["error"] = str(exc)
                 job["status"] = "error"
+            console_log.log("err", f"Задание {job_id}: {exc}", job_id=job_id,
+                            session_id=session_id)
 
     threading.Thread(target=run, daemon=True, name="chat-job").start()
     return job_id
@@ -3747,7 +3851,9 @@ def stop_chat_job(job_id: str) -> dict[str, Any] | None:
         if job["status"] == "running":
             job["cancel"] = True
             job["events"].append({"type": "stage", "text": "Прерываю...",
-                                  "seq": len(job["events"]) + 1})
+                                  "seq": len(job["events"]) + 1, "ts": time.time()})
+            console_log.log("job", f"Задание {job['id']}: получен стоп",
+                            job_id=job["id"], session_id=job.get("session_id"))
         return {"id": job["id"], "status": job["status"], "cancel": bool(job.get("cancel"))}
 
 

@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import console_log
 import db
 from ai import AIClient, AIError
 from config import DATA_DIR, ROOT, load_bots, load_config, save_bots, save_config, save_system_prompt
@@ -378,6 +379,7 @@ def chat_panels_set(body: ChatPanelsBody):
 @app.on_event("startup")
 def _startup():
     global _scanner_thread, _event_thread
+    console_log.log("job", "iiRobot запущен")
     if _scanner_thread is None or not _scanner_thread.is_alive():
         _scanner_thread = threading.Thread(target=_scanner_loop, name="synx-scanner", daemon=True)
         _scanner_thread.start()
@@ -946,6 +948,13 @@ def pipeline_status():
 @app.get("/api/log")
 def log(limit: int = 200):
     return {"events": db.all("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))}
+
+
+@app.get("/api/console")
+def console(since: int = 0, limit: int = 3000):
+    """Live robot console: tool calls, scripts and their output."""
+    return {"events": console_log.snapshot(since, limit),
+            "last": console_log.last_seq()}
 
 
 @app.get("/api/meta")

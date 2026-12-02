@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import requests
 
+import console_log
 from config import DATA_DIR, ROOT, load_config
 
 PID_PATH = DATA_DIR / "comfyui.pid"
@@ -143,6 +144,7 @@ def start(wait: int | None = None,
     log.parent.mkdir(parents=True, exist_ok=True)
     if progress:
         progress({"type": "stage", "text": f"Запускаю ComfyUI: {python} {' '.join(args)}"})
+    console_log.log("cmd", f"{python} {' '.join(args)}", cwd=str(root), label="comfyui")
     try:
         with log.open("ab") as fh:
             fh.write(f"\n=== start {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n".encode())

@@ -4,12 +4,14 @@ import base64
 import io
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 import requests
 from PIL import Image
 
+import console_log
 from config import DATA_DIR, load_config
 from synx import SynxClient
 
@@ -73,9 +75,20 @@ class AIClient:
             payload["tool_choice"] = "auto"
         if extra:
             payload.update(extra)
-        r = requests.post(url, headers=headers, json=payload,
-                          timeout=int(self.ai.get("timeout", 180)))
+        console_log.log("ai", f"{self.ai.get('model')}: запрос "
+                              f"({len(messages)} сообщений, инструментов: {len(tools or [])})",
+                        model=self.ai.get("model"))
+        started = time.time()
+        try:
+            r = requests.post(url, headers=headers, json=payload,
+                              timeout=int(self.ai.get("timeout", 180)))
+        except Exception as exc:
+            console_log.log("err", f"{self.ai.get('model')}: {exc}",
+                            model=self.ai.get("model"))
+            raise
         if r.status_code >= 400:
+            console_log.log("err", f"{self.ai.get('model')}: HTTP {r.status_code}",
+                            model=self.ai.get("model"))
             raise AIError(f"AI HTTP {r.status_code}: {r.text[:1500]}")
         data = r.json()
         try:
@@ -83,10 +96,13 @@ class AIClient:
         except Exception:
             raise AIError("unexpected AI response: " + json.dumps(data)[:1200])
         usage = data.get("usage") or {}
-        return msg, {
-            "input": int(usage.get("prompt_tokens") or 0),
-            "output": int(usage.get("completion_tokens") or 0),
-        }
+        tokens_in = int(usage.get("prompt_tokens") or 0)
+        tokens_out = int(usage.get("completion_tokens") or 0)
+        console_log.log("ai", f"{self.ai.get('model')}: ответ за {time.time() - started:.1f} с, "
+                              f"токены {tokens_in}/{tokens_out}",
+                        model=self.ai.get("model"), tokens_in=tokens_in,
+                        tokens_out=tokens_out)
+        return msg, {"input": tokens_in, "output": tokens_out}
 
     def chat(self, messages: list[dict[str, Any]],
              max_tokens: int | None = None,

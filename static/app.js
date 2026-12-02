@@ -195,19 +195,7 @@
       var filesHtml = files.length ? '<div class="msg-files">' + files.map(chatFileHtml).join("") + "</div>" : "";
       var textHtml = isUser ? '<div class="msg-text">' + esc(m.content || "").replace(/\n/g, "<br>") + "</div>" : '<div class="msg-text markdown-body">' + mdHtml(m.content || "") + "</div>";
       var usage = m.usage && (m.usage.input || m.usage.output) ? '<div class="msg-meta">токены: ' + (m.usage.input || 0) + " / " + (m.usage.output || 0) + "</div>" : "";
-      var progressEvents = m.progress || [];
-      var usageByStep = {};
-      progressEvents.forEach(function (e) { if (e.type === "step_usage") usageByStep[e.step] = e; });
-      var progressRows = progressEvents.filter(function (e) { return e.type === "stage"; }).map(function (e) {
-        var u = usageByStep[e.step];
-        var tin = u ? Number(u.input || 0).toLocaleString("ru-RU") : "";
-        var tout = u ? Number(u.output || 0).toLocaleString("ru-RU") : "";
-        return '<div class="job-log-line"><span class="job-log-text">• ' + esc(e.text || "") + '</span>' +
-          '<span class="job-log-in">' + tin + '</span><span class="job-log-out">' + tout + '</span></div>';
-      });
-      var progressHtml = progressRows.length ? '<details class="msg-progress"><summary>Этапы выполнения</summary><div>' +
-        '<div class="job-log-head"><span>Действие</span><span>вход</span><span>выход</span></div>' +
-        progressRows.join("") + '</div></details>' : "";
+      var progressHtml = progressTableHtml(m.progress || []);
       var playlist = m.playlist_text ? '<div class="playlist-card"><div class="playlist-card-head"><b>Плейлист Synx</b><button class="btn" data-copy-playlist>Скопировать</button></div><details><summary>Показать текст плейлиста</summary><pre>' + esc(m.playlist_text) + '</pre></details></div>' : "";
       wrap.innerHTML = '<div class="msg-avatar">' + (isUser ? "a" : "ii") + '</div><div class="msg-bubble">' + textHtml + imgHtml + filesHtml + progressHtml + playlist + usage + "</div>";
       box.appendChild(wrap);
@@ -225,6 +213,76 @@
       box.scrollTop = prevScroll;
     }
     chatScrollPositions[chatSession] = box.scrollTop;
+  }
+  function eventTs(evt) {
+    var v = Number(evt && evt.ts);
+    return isFinite(v) && v > 0 ? v : 0;
+  }
+  function fmtStageSeconds(sec) {
+    if (!sec || sec <= 0) return "";
+    if (sec < 1) return Math.round(sec * 1000) + " мс";
+    if (sec < 60) return sec.toFixed(1) + " с";
+    return Math.floor(sec / 60) + "м " + Math.round(sec % 60) + "с";
+  }
+  function buildJobLogRows(events) {
+    var list = Array.isArray(events) ? events : [];
+    var usageByStep = {};
+    list.forEach(function (e) {
+      if (e && e.type === "step_usage") usageByStep[String(e.step)] = e;
+    });
+    var stages = [];
+    list.forEach(function (e, i) { if (e && e.type === "stage") stages.push({evt: e, index: i}); });
+    var durations = {};
+    stages.forEach(function (item, n) {
+      var ts = eventTs(item.evt);
+      var nextTs = n + 1 < stages.length ? eventTs(stages[n + 1].evt) : 0;
+      var usage = item.evt.step != null ? usageByStep[String(item.evt.step)] : null;
+      var usageTs = usage ? eventTs(usage) : 0;
+      var dur = 0;
+      if (ts && usageTs && usageTs >= ts) dur = usageTs - ts;
+      else if (ts && nextTs && nextTs >= ts) dur = nextTs - ts;
+      durations[item.index] = dur;
+    });
+    var rows = [];
+    list.forEach(function (e, i) {
+      if (!e) return;
+      if (e.type === "stage") {
+        var usage2 = e.step != null ? usageByStep[String(e.step)] : null;
+        var dur2 = durations[i] || 0;
+        var input = usage2 ? Number(usage2.input || 0) : null;
+        var output = usage2 ? Number(usage2.output || 0) : null;
+        var speed = (output != null && dur2 > 0) ? output / dur2 : null;
+        rows.push({kind: "stage", text: e.text || "", input: input, output: output,
+                   seconds: dur2, speed: speed});
+      } else if (e.type === "artifact") {
+        rows.push({kind: "artifact", text: e.text || e.name || ""});
+      }
+    });
+    return rows;
+  }
+  function jobLogHeadHtml() {
+    return '<div class="job-log-head"><span>Действие</span><span>время</span>' +
+      '<span>вх. ток</span><span>исх. ток</span><span>ток/с</span></div>';
+  }
+  function jobLogRowHtml(row) {
+    if (row.kind === "artifact") {
+      return '<div class="job-log-line artifact"><span class="job-log-text">' + esc(row.text) +
+        '</span><span class="job-log-time"></span><span class="job-log-in"></span>' +
+        '<span class="job-log-out"></span><span class="job-log-speed"></span></div>';
+    }
+    var speed = row.speed != null ? (Math.round(row.speed * 10) / 10).toLocaleString("ru-RU") : "";
+    return '<div class="job-log-line"><span class="job-log-text">• ' + esc(row.text) +
+      '</span><span class="job-log-time">' + fmtStageSeconds(row.seconds) +
+      '</span><span class="job-log-in">' + (row.input != null ? fmtJobTokens(row.input) : "") +
+      '</span><span class="job-log-out">' + (row.output != null ? fmtJobTokens(row.output) : "") +
+      '</span><span class="job-log-speed" title="токенов выхода в секунду">' + speed +
+      '</span></div>';
+  }
+  function progressTableHtml(events) {
+    var rows = buildJobLogRows(events);
+    if (!rows.length) return "";
+    return '<details class="msg-progress"><summary>Этапы выполнения</summary><div>' +
+      jobLogHeadHtml() + rows.map(jobLogRowHtml).join("") + '</div></details>';
   }
   function renderChatTabs(sessions) {
     var box = $("chat-tabs");
@@ -634,12 +692,15 @@
       '<span class="thinking-dots"><i></i><i></i><i></i></span>' +
       '<span id="thinking-text">Анализирую запрос...</span>' +
       '<span class="thinking-chevron">' + (expanded ? "▾" : "▸") + '</span></div>' +
-      '<div class="job-log" id="job-log"><div class="job-log-head"><span>Действие</span><span>вход</span><span>выход</span></div></div>' +
+      '<div class="job-log" id="job-log">' + jobLogHeadHtml() + '</div>' +
       '<div class="job-images" id="job-images"></div>' +
-      '<div class="thinking-footer"><button class="btn danger hidden" id="chat-stop" title="Остановить ответ">■ Стоп</button></div>' +
+      '<div class="thinking-footer"><button class="btn danger hidden" id="chat-stop" title="Остановить ответ">■ Стоп</button>' +
+      '<button class="btn" id="chat-console" type="button" title="Консоль робота (` или ё)">&gt;_</button></div>' +
       '</div>';
     var stop = wrap.querySelector("#chat-stop");
     if (stop) stop.addEventListener("click", stopChatJob);
+    var consoleBtn = wrap.querySelector("#chat-console");
+    if (consoleBtn) consoleBtn.addEventListener("click", openConsole);
     wrap.querySelector("#thinking-toggle").addEventListener("click", function () {
       var collapsed = wrap.classList.toggle("thinking-collapsed");
       var j = currentChatJob();
@@ -648,6 +709,7 @@
       if (chev) chev.textContent = collapsed ? "▸" : "▾";
     });
     box.appendChild(wrap);
+    box.scrollTop = box.scrollHeight;
     return wrap;
   }
   var chatJobs = {};
@@ -665,62 +727,29 @@
   function fmtJobTokens(n) {
     return Number(n || 0).toLocaleString("ru-RU");
   }
-  function applyJobEvent(evt, state) {
-    var th = $("thinking-text"); if (th && evt.text) th.textContent = evt.text;
-    if (evt.type === "stage") {
-      var log = $("job-log");
-      if (log) {
-        var line = document.createElement("div");
-        line.className = "job-log-line";
-        var txt = document.createElement("span");
-        txt.className = "job-log-text";
-        txt.textContent = "• " + (evt.text || "");
-        var tin = document.createElement("span");
-        tin.className = "job-log-in";
-        var tout = document.createElement("span");
-        tout.className = "job-log-out";
-        line.appendChild(txt); line.appendChild(tin); line.appendChild(tout);
-        log.appendChild(line);
-        if (evt.step) state.stepLines[evt.step] = {in: tin, out: tout};
-      }
-    }
-    if (evt.type === "step_usage") {
-      var tk = state.stepLines[evt.step];
-      if (!tk) {
-        var log2 = $("job-log");
-        if (log2) {
-          var l2 = document.createElement("div"); l2.className = "job-log-line";
-          var t2 = document.createElement("span"); t2.className = "job-log-text";
-          t2.textContent = "• Шаг " + evt.step;
-          tk = {in: document.createElement("span"), out: document.createElement("span")};
-          tk.in.className = "job-log-in"; tk.out.className = "job-log-out";
-          l2.appendChild(t2); l2.appendChild(tk.in); l2.appendChild(tk.out);
-          log2.appendChild(l2);
-          state.stepLines[evt.step] = tk;
-        }
-      }
-      if (tk) {
-        tk.in.textContent = fmtJobTokens(evt.input);
-        tk.out.textContent = fmtJobTokens(evt.output);
-      }
-    }
-    if (evt.type === "image" && evt.image) {
-      var jb = $("job-images");
-      if (jb) {
-        var im = document.createElement("img");
-        im.src = evt.image.url; im.dataset.chatImage = "1";
-        im.dataset.title = evt.image.name || "image"; im.alt = "";
-        jb.appendChild(im);
-      }
-    }
-  }
   function renderJobEvents(job) {
+    var events = (job && job.events) || [];
     var log = $("job-log");
-    if (!log) return;
-    log.innerHTML = '<div class="job-log-head"><span>Действие</span><span>вход</span><span>выход</span></div>';
-    var jb = $("job-images"); if (jb) jb.innerHTML = "";
-    var state = {stepLines: {}};
-    (job.events || []).forEach(function (evt) { applyJobEvent(evt, state); });
+    if (log) {
+      log.innerHTML = jobLogHeadHtml() + buildJobLogRows(events).map(jobLogRowHtml).join("");
+      log.scrollTop = log.scrollHeight;
+    }
+    var lastStage = null;
+    events.forEach(function (evt) { if (evt && evt.type === "stage" && evt.text) lastStage = evt.text; });
+    var th = $("thinking-text");
+    if (th && lastStage) th.textContent = lastStage;
+    var jb = $("job-images");
+    if (jb) {
+      jb.innerHTML = "";
+      events.forEach(function (evt) {
+        if (evt && evt.type === "image" && evt.image) {
+          var im = document.createElement("img");
+          im.src = evt.image.url; im.dataset.chatImage = "1";
+          im.dataset.title = evt.image.name || "image"; im.alt = "";
+          jb.appendChild(im);
+        }
+      });
+    }
   }
   function renderThinkingForCurrent() {
     var old = $("chat-thinking"); if (old) old.remove();
@@ -788,6 +817,8 @@
     chatJobs[sid] = job;
     appendThinkingBubble(job);
     setChatRunning(true);
+    var msgBox = $("chat-messages");
+    if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
     try {
       var d = await api("/api/chat/send", { method: "POST", body: JSON.stringify(payload) });
       job.id = d.job_id;
@@ -803,6 +834,91 @@
       }
     }
   }
+
+  // ---------- robot console ----------
+  var consoleState = {open: false, since: 0, timer: null};
+  function consoleLineHtml(evt) {
+    var ts = Number(evt && evt.ts);
+    var time = ts > 0
+      ? new Date(ts * 1000).toLocaleTimeString("ru-RU", {hour12: false})
+      : "";
+    var kind = String((evt && evt.kind) || "info").replace(/[^a-z0-9_-]/gi, "");
+    return '<div class="console-line ' + kind + '">' +
+      '<span class="console-time">' + esc(time) + '</span>' +
+      '<span class="console-text">' + esc((evt && evt.text) || "") + '</span></div>';
+  }
+  async function refreshConsole(reset) {
+    var body = $("console-body");
+    if (!body) return;
+    if (reset) { body.innerHTML = ""; consoleState.since = 0; }
+    var d;
+    try {
+      d = await api("/api/console?since=" + consoleState.since + "&limit=3000");
+    } catch (e) {
+      $("console-status").textContent = "ошибка: " + e.message;
+      return;
+    }
+    if (Number(d.last || 0) < consoleState.since) {
+      body.innerHTML = "";
+      consoleState.since = 0;
+      try { d = await api("/api/console?since=0&limit=3000"); }
+      catch (e2) { $("console-status").textContent = "ошибка: " + e2.message; return; }
+    }
+    var events = d.events || [];
+    var nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 70;
+    if (events.length) {
+      body.insertAdjacentHTML("beforeend", events.map(consoleLineHtml).join(""));
+      var last = events[events.length - 1];
+      consoleState.since = Number(last.seq || consoleState.since);
+      if (reset || nearBottom) body.scrollTop = body.scrollHeight;
+      $("console-status").textContent = "последнее событие " +
+        new Date(Number(last.ts || 0) * 1000).toLocaleTimeString("ru-RU", {hour12: false});
+    } else {
+      consoleState.since = Math.max(consoleState.since, Number(d.last || 0));
+      if (!$("console-status").textContent || $("console-status").textContent === "нет событий") {
+        $("console-status").textContent = "нет событий";
+      }
+    }
+    while (body.children.length > 4000) body.removeChild(body.firstChild);
+  }
+  function scheduleConsolePoll() {
+    if (consoleState.timer) clearTimeout(consoleState.timer);
+    if (!consoleState.open) return;
+    consoleState.timer = setTimeout(async function () {
+      await refreshConsole(false);
+      scheduleConsolePoll();
+    }, 700);
+  }
+  async function openConsole() {
+    if (consoleState.open) return;
+    consoleState.open = true;
+    $("console-view").classList.remove("hidden");
+    await refreshConsole(true);
+    scheduleConsolePoll();
+  }
+  function closeConsole() {
+    consoleState.open = false;
+    if (consoleState.timer) { clearTimeout(consoleState.timer); consoleState.timer = null; }
+    $("console-view").classList.add("hidden");
+  }
+  function toggleConsole() {
+    if (consoleState.open) closeConsole(); else openConsole();
+  }
+  $("console-close").addEventListener("click", closeConsole);
+  $("console-clear").addEventListener("click", function () { $("console-body").innerHTML = ""; });
+  $("console-view").addEventListener("click", function (e) { if (e.target === this) closeConsole(); });
+  document.addEventListener("keydown", function (e) {
+    if (e.code === "Backquote" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      toggleConsole();
+      return;
+    }
+    if (e.key === "Escape" && consoleState.open) {
+      e.preventDefault();
+      closeConsole();
+    }
+  }, true);
+
   // ---------- local voice input (hold to talk) ----------
   var VOICE_MIC_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v6a3.5 3.5 0 0 0 3.5 3.5Zm6-3.5a6 6 0 0 1-12 0M12 18v3m-3 0h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
   var VOICE_BRAIN_SVG = '<svg class="brain-pulse" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">' +

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 import threading
 import time
 import uuid
@@ -12,6 +11,7 @@ from typing import Any
 import requests
 
 import comfy_server
+import console_log
 import db
 from config import load_bots, load_config
 from links import task_version_url
@@ -139,20 +139,35 @@ class ComfyRunner:
                     frames = int((v.get("media") or {}).get("frames") or 1)
                     mid = frames // 2
                     frame = work_dir / "source_mid.png"
-                    subprocess.run([
+                    cp = console_log.run_command([
                         "ffmpeg", "-v", "error", "-y", "-i", str(tmp),
                         "-vf", f"select=eq(n\\,{mid}),setsar=1,scale=2048:-2:flags=lanczos",
                         "-frames:v", "1", str(frame),
-                    ], check=True)
+                    ], timeout=600, label="pipeline ffmpeg")
+                    if not cp.get("ok"):
+                        raise PipelineError("ffmpeg source frame: " +
+                                            (cp.get("stderr") or cp.get("error") or "")[:1000])
                     chosen = str(frame)
         if not chosen:
             chosen = next((p for p in candidates if Path(p).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}), None)
         if not chosen:
             return None
         self.input_dir.mkdir(parents=True, exist_ok=True)
-        name = f"robot_{task.get('id')}_{Path(chosen).name}"
-        shutil.copy2(chosen, self.input_dir / name)
-        return name
+        staged: list[str] = []
+        for path in candidates:
+            if Path(path).suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+                continue
+            name = f"robot_{task.get('id')}_{len(staged)}_{Path(path).name}"
+            try:
+                shutil.copy2(path, self.input_dir / name)
+            except Exception:
+                continue
+            staged.append(name)
+        if not staged:
+            name = f"robot_{task.get('id')}_{Path(chosen).name}"
+            shutil.copy2(chosen, self.input_dir / name)
+            return name
+        return staged[0] if len(staged) == 1 else staged
 
 
 class PipelineManager:
@@ -184,10 +199,12 @@ class PipelineManager:
             self._stop.clear()
             self._thread = threading.Thread(target=self._loop, name="pipeline", daemon=True)
             self._thread.start()
+            console_log.log("job", "Конвейер запущен")
         return self.status()
 
     def stop(self) -> dict[str, Any]:
         self._stop.set()
+        console_log.log("job", "Конвейер остановлен")
         return self.status()
 
     def _loop(self) -> None:
@@ -215,6 +232,8 @@ class PipelineManager:
             return False
         self.current_stage = stage
         db.update_task(tid, stage=stage, progress=progress, **extra)
+        console_log.log("stage", f"Задача {tid}: {stage} · {round(progress)}%",
+                        task_id=tid)
         return True
 
     def _run_passport(self, tid: int, task: dict[str, Any], plan: dict[str, Any]) -> None:
@@ -270,6 +289,9 @@ class PipelineManager:
                        finished_at=db.now(), error=None)
         db.add_event(tid, "published",
                      f"passport {res.get('version_code')}: {res.get('url') or pdf}")
+        console_log.log("artifact",
+                        f"Версия {res.get('version_code')} опубликована · {name} (паспорт)",
+                        task_id=tid, name=res.get("version_code"), url=res.get("url"))
 
     def _process(self, task: dict[str, Any]) -> None:
         tid = int(task["id"])
@@ -278,6 +300,9 @@ class PipelineManager:
         db.update_task(tid, status="running", stage="analysis", progress=5,
                        started_at=db.now(), error=None)
         db.add_event(tid, "start", f"task {task.get('task_name')} started")
+        console_log.log("job", f"Конвейер: задача {tid} «{task.get('task_name')}» "
+                              f"({task.get('shot') or '—'}), бот {task.get('bot') or '—'}",
+                        task_id=tid)
 
         stop_hb = threading.Event()
 
@@ -330,10 +355,10 @@ class PipelineManager:
             final = rdir / f"{task.get('shot') or 'shot'}_{task.get('task_name') or 'task'}_v{target_ver:03d}{ext}"
             shutil.copy2(result, final)
             if ext in {".mp4", ".mov", ".webm", ".mkv"}:
-                subprocess.run([
+                console_log.run_command([
                     "ffmpeg", "-v", "error", "-y", "-ss", "0.5", "-i", str(result),
                     "-frames:v", "1", str(rdir / f"{task.get('shot') or 'shot'}_{task.get('task_name') or 'task'}_v{target_ver:03d}_preview.png"),
-                ], check=False)
+                ], timeout=600, label="pipeline preview")
             db.update_task(tid, result_file=str(final), render_dir=str(rdir))
 
             if not self._stage(tid, "review", 88):
@@ -353,14 +378,21 @@ class PipelineManager:
                 t2["version_code"] = v.get("version_code")
                 url = task_version_url(cfg, t2)
                 db.update_task(tid, version_id=v.get("id"), version_code=v.get("version_code"), synx_url=url)
+                console_log.log("artifact",
+                                f"Версия {v.get('version_code')} опубликована · "
+                                f"{task.get('shot') or '—'} ({task.get('task_name') or '—'})",
+                                task_id=tid, name=v.get("version_code"), url=url)
             db.update_task(tid, status="done", stage="done", progress=100,
                            elapsed_sec=round(time.time() - started, 1), finished_at=db.now())
             db.add_event(tid, "done", "task finished")
+            console_log.log("job", f"Конвейер: задача {tid} завершена за "
+                                  f"{round(time.time() - started, 1)} с", task_id=tid)
         except Exception as exc:
             self.last_error = str(exc)
             db.update_task(tid, status="error", stage="error", error=str(exc)[:4000],
                            elapsed_sec=round(time.time() - started, 1))
             db.add_event(tid, "error", str(exc)[:4000])
+            console_log.log("err", f"Конвейер: задача {tid} — {exc}", task_id=tid)
         finally:
             stop_hb.set()
             self.current_id = None

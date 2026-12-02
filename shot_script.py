@@ -307,7 +307,8 @@ def create_structure(project: str, script_path: str | Path, *,
             except Exception as exc:
                 errors.append({"shot": sh["name"], "error": "task: " + str(exc)[:160]})
         made.append({"name": sh["name"], "seq": seq, "frames": sh["frames"],
-                     "cut_in": cut_in, "cut_out": cut_out})
+                     "cut_in": cut_in, "cut_out": cut_out,
+                     "created": existing is None})
 
     # sequence metadata (sequences are auto-created by the shots)
     stage("Заполняю секвенции...")
