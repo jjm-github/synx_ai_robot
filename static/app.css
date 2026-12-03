@@ -243,9 +243,7 @@ textarea.input { resize: vertical; min-height: 220px; }
 .toast.show { opacity: 1; transform: translateY(0); }
 .toast.err { border-color: var(--chip-off-line); color: var(--danger); }
 
-/* robot console */
-.console-view { position: fixed; inset: 0; z-index: 1800; background: color-mix(in srgb, var(--bg) 70%, transparent); display: grid; place-items: center; padding: 34px; }
-.console-view.hidden { display: none; }
+/* robot console window */
 .console-window { width: min(1280px, 96vw); height: min(720px, 82vh); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 30px 90px color-mix(in srgb, var(--bg), var(--line) 60%); overflow: hidden; }
 .console-head { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .console-title { color: var(--ink); font-weight: 600; font-size: 12px; }

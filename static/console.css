@@ -1,0 +1,14 @@
+html, body.console-page { height: 100%; margin: 0; }
+body.console-page { overflow: hidden; background: var(--bg); color: var(--text); }
+.console-page .console-window {
+  width: 100vw;
+  height: 100vh;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.console-page .console-head { padding: 8px 12px; }
+.console-page .console-title { font-size: 13px; }
+.console-page .console-body { padding: 10px 12px; font-size: 12px; }
+.console-page .console-line { gap: 10px; }

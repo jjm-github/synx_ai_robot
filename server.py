@@ -417,6 +417,13 @@ def index():
         "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
 
 
+@app.get("/console", include_in_schema=False)
+def console_window():
+    """Separate robot-console window (also works as a plain browser tab)."""
+    return FileResponse(ROOT / "static" / "console.html", headers={
+        "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True, "db": str(db.DB_PATH), "pipeline": manager.status()}

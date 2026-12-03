@@ -700,7 +700,7 @@
     var stop = wrap.querySelector("#chat-stop");
     if (stop) stop.addEventListener("click", stopChatJob);
     var consoleBtn = wrap.querySelector("#chat-console");
-    if (consoleBtn) consoleBtn.addEventListener("click", openConsole);
+    if (consoleBtn) consoleBtn.addEventListener("click", openConsoleWindow);
     wrap.querySelector("#thinking-toggle").addEventListener("click", function () {
       var collapsed = wrap.classList.toggle("thinking-collapsed");
       var j = currentChatJob();
@@ -835,87 +835,34 @@
     }
   }
 
-  // ---------- robot console ----------
-  var consoleState = {open: false, since: 0, timer: null};
-  function consoleLineHtml(evt) {
-    var ts = Number(evt && evt.ts);
-    var time = ts > 0
-      ? new Date(ts * 1000).toLocaleTimeString("ru-RU", {hour12: false})
-      : "";
-    var kind = String((evt && evt.kind) || "info").replace(/[^a-z0-9_-]/gi, "");
-    return '<div class="console-line ' + kind + '">' +
-      '<span class="console-time">' + esc(time) + '</span>' +
-      '<span class="console-text">' + esc((evt && evt.text) || "") + '</span></div>';
-  }
-  async function refreshConsole(reset) {
-    var body = $("console-body");
-    if (!body) return;
-    if (reset) { body.innerHTML = ""; consoleState.since = 0; }
-    var d;
+  // ---------- robot console: a separate window ----------
+  var consoleWindow = null;
+  function openConsoleInBrowser() {
     try {
-      d = await api("/api/console?since=" + consoleState.since + "&limit=3000");
+      consoleWindow = window.open("/console", "iirobot_console",
+                                  "popup=yes,width=1080,height=740");
+      if (consoleWindow) consoleWindow.focus();
+      else toast("Разрешите всплывающие окна для консоли", true);
     } catch (e) {
-      $("console-status").textContent = "ошибка: " + e.message;
+      toast("Консоль: " + e.message, true);
+    }
+  }
+  function openConsoleWindow() {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.open_console) {
+      window.pywebview.api.open_console().then(function (r) {
+        if (!r || !r.ok) {
+          toast("Консоль: " + ((r && r.error) || "не удалось открыть окно"), true);
+          openConsoleInBrowser();
+        }
+      }, function () { openConsoleInBrowser(); });
       return;
     }
-    if (Number(d.last || 0) < consoleState.since) {
-      body.innerHTML = "";
-      consoleState.since = 0;
-      try { d = await api("/api/console?since=0&limit=3000"); }
-      catch (e2) { $("console-status").textContent = "ошибка: " + e2.message; return; }
-    }
-    var events = d.events || [];
-    var nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 70;
-    if (events.length) {
-      body.insertAdjacentHTML("beforeend", events.map(consoleLineHtml).join(""));
-      var last = events[events.length - 1];
-      consoleState.since = Number(last.seq || consoleState.since);
-      if (reset || nearBottom) body.scrollTop = body.scrollHeight;
-      $("console-status").textContent = "последнее событие " +
-        new Date(Number(last.ts || 0) * 1000).toLocaleTimeString("ru-RU", {hour12: false});
-    } else {
-      consoleState.since = Math.max(consoleState.since, Number(d.last || 0));
-      if (!$("console-status").textContent || $("console-status").textContent === "нет событий") {
-        $("console-status").textContent = "нет событий";
-      }
-    }
-    while (body.children.length > 4000) body.removeChild(body.firstChild);
+    openConsoleInBrowser();
   }
-  function scheduleConsolePoll() {
-    if (consoleState.timer) clearTimeout(consoleState.timer);
-    if (!consoleState.open) return;
-    consoleState.timer = setTimeout(async function () {
-      await refreshConsole(false);
-      scheduleConsolePoll();
-    }, 700);
-  }
-  async function openConsole() {
-    if (consoleState.open) return;
-    consoleState.open = true;
-    $("console-view").classList.remove("hidden");
-    await refreshConsole(true);
-    scheduleConsolePoll();
-  }
-  function closeConsole() {
-    consoleState.open = false;
-    if (consoleState.timer) { clearTimeout(consoleState.timer); consoleState.timer = null; }
-    $("console-view").classList.add("hidden");
-  }
-  function toggleConsole() {
-    if (consoleState.open) closeConsole(); else openConsole();
-  }
-  $("console-close").addEventListener("click", closeConsole);
-  $("console-clear").addEventListener("click", function () { $("console-body").innerHTML = ""; });
-  $("console-view").addEventListener("click", function (e) { if (e.target === this) closeConsole(); });
   document.addEventListener("keydown", function (e) {
     if (e.code === "Backquote" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
       e.preventDefault();
-      toggleConsole();
-      return;
-    }
-    if (e.key === "Escape" && consoleState.open) {
-      e.preventDefault();
-      closeConsole();
+      openConsoleWindow();
     }
   }, true);
 

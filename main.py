@@ -39,14 +39,78 @@ _augment_tool_path()
 from server import app
 
 
+class ConsoleApi:
+    """JS bridge for the separate console window."""
+
+    def __init__(self):
+        self._window = None
+
+    def close_console(self):
+        try:
+            if self._window is not None:
+                self._window.destroy()
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+
 class DesktopApi:
     """Small JS bridge for native Save As / clipboard actions."""
+
+    def __init__(self, base_url: str = ""):
+        self.base_url = base_url.rstrip("/")
+        self._console_window = None
+        self._console_lock = threading.Lock()
 
     @staticmethod
     def _decode(data_url: str):
         import base64
         raw = data_url.split(",", 1)[-1]
         return base64.b64decode(raw)
+
+    def _console_in_browser(self, reason: str = ""):
+        try:
+            import webbrowser
+            webbrowser.open(self.base_url + "/console", new=1)
+            return {"ok": True, "browser": True, "warning": reason}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "reason": reason}
+
+    def open_console(self):
+        """Open the robot console in its own native window (or focus it)."""
+        try:
+            import webview
+        except Exception as exc:
+            return self._console_in_browser(str(exc))
+        with self._console_lock:
+            if self._console_window is not None:
+                try:
+                    if self._console_window in webview.windows:
+                        self._console_window.restore()
+                        self._console_window.show()
+                        return {"ok": True, "existing": True}
+                except Exception:
+                    pass
+                self._console_window = None
+            console_api = ConsoleApi()
+            try:
+                window = webview.create_window(
+                    "iiRobot — консоль",
+                    self.base_url + "/console",
+                    width=1080,
+                    height=740,
+                    min_size=(560, 360),
+                    text_select=True,
+                    background_color="#101316",
+                    js_api=console_api,
+                )
+            except Exception as exc:
+                return self._console_in_browser(str(exc))
+            if window is None:
+                return self._console_in_browser("не удалось создать окно консоли")
+            console_api._window = window
+            self._console_window = window
+            return {"ok": True}
 
     def save_chat_image(self, data_url: str, filename: str = "image.png"):
         try:
@@ -200,7 +264,8 @@ def main() -> int:
     width = int(cfg.get("ui", {}).get("window_width", 1500))
     height = int(cfg.get("ui", {}).get("window_height", 960))
     webview.create_window("iiRobot", url, width=width, height=height,
-                          min_size=(1100, 700), confirm_close=True, js_api=DesktopApi())
+                          min_size=(1100, 700), confirm_close=True,
+                          js_api=DesktopApi(url))
     gui = "gtk" if platform.system() == "Linux" and importlib.util.find_spec("gi") else None
     if gui:
         webview.start(gui=gui, debug=False)
