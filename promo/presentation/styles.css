@@ -1,5 +1,5 @@
 /* ============================================================
-   IIRobot · презентация способностей · 3 минуты
+   iiRobot · презентация способностей · 3 минуты
    Шрифт: DroidSans.ttf (локально, fonts/)
    ============================================================ */
 
@@ -172,25 +172,66 @@ img.kb { transform-origin: 50% 46%; }
 /* ============================== 01 · интро ============================== */
 .scene-intro {
   display: grid;
-  grid-template-columns: 1.55fr .45fr;
+  grid-template-columns: 1.02fr .98fr;
   align-items: center;
-  gap: 2vw;
-  padding-right: calc(var(--pad-x) + 2vw);
+  gap: 2.6vw;
+  padding-right: calc(var(--pad-x) + 1vw);
 }
-.intro-copy { max-width: 940px; }
+.intro-copy { max-width: 780px; }
 .intro-title {
-  margin: 1.6vh 0 0;
-  font-size: clamp(34px, 4.45vw, 86px);
-  line-height: 1.02;
+  margin: 1.5vh 0 0;
+  font-size: clamp(32px, 3.7vw, 70px);
+  line-height: 1.0;
   letter-spacing: -.045em;
   font-weight: 700;
 }
 .intro-title span { display: block; white-space: nowrap; }
+.intro-title .intro-name { font-size: 1.07em; }
 .intro-title .grad {
   background: linear-gradient(96deg, #fff 8%, #d9e3f2 46%, var(--accent) 96%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
-.chips, .intro-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 3vh; }
+.intro-sub {
+  margin: 1.7vh 0 0; max-width: 44ch;
+  color: #cfd8e6; font-size: clamp(13px, 1.02vw, 17.5px); line-height: 1.4;
+}
+.intro-sub b { color: var(--accent); font-weight: 700; }
+.intro-system {
+  display: flex; align-items: center; gap: 16px;
+  margin-top: 2.4vh; padding: 12px 16px; max-width: 660px;
+  border: 1px solid var(--line); border-left: 2px solid var(--accent);
+  border-radius: 0 12px 12px 0;
+  background: linear-gradient(90deg, rgba(240, 165, 74, .065), rgba(255, 255, 255, .012) 70%);
+}
+.sys-logo { display: flex; flex-direction: column; line-height: 1; flex: 0 0 auto; }
+.sys-logo span {
+  font-size: clamp(20px, 1.5vw, 25px); font-weight: 700; letter-spacing: -.03em;
+  background: linear-gradient(96deg, #fff, var(--accent));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.sys-logo i { font-style: normal; margin-top: 3px; font-size: 7.5px; letter-spacing: .3em; text-transform: uppercase; color: var(--muted-2); }
+.sys-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sys-copy b { font-size: clamp(10px, .78vw, 12.5px); font-weight: 700; color: #dfe7f2; letter-spacing: .01em; }
+.sys-copy span { font-size: clamp(9px, .68vw, 11px); color: var(--muted-2); }
+.sys-demo { display: flex; flex-direction: column; gap: 1px; margin-left: auto; padding-left: 16px; border-left: 1px solid var(--line); text-align: right; flex: 0 0 auto; }
+.sys-demo span { font-size: 8px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted-2); }
+.sys-demo b { font-size: clamp(13px, .98vw, 16px); color: var(--accent); }
+.sys-demo i { font-style: normal; font-size: 9px; color: var(--muted); white-space: nowrap; }
+.chips, .intro-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2.6vh; }
+
+.intro-media { position: relative; min-width: 0; align-self: center; }
+.intro-shot-main { width: 100%; }
+.intro-shot-main .frame-img img { aspect-ratio: 16 / 10; object-fit: cover; object-position: 50% 0; }
+.intro-shot-mini {
+  position: absolute; left: -7%; bottom: -15%; width: 62%;
+  transform: rotate(-1.3deg);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, .72), 0 0 0 1px rgba(0, 0, 0, .35);
+}
+.intro-shot-mini .frame-bar { padding: 7px 10px; border-radius: 10px 10px 0 0; }
+.intro-shot-mini .frame-bar span { width: 7px; height: 7px; }
+.intro-shot-mini .frame-bar em { font-size: 8px; letter-spacing: .1em; }
+.intro-shot-mini .frame-img { border-radius: 0 0 10px 10px; }
+.intro-shot-mini .frame-img img { aspect-ratio: 16 / 10; object-fit: cover; object-position: 0 0; }
 .chip {
   font-size: clamp(10px, .78vw, 12.5px);
   letter-spacing: .1em; text-transform: uppercase;
@@ -359,7 +400,7 @@ img.kb { transform-origin: 50% 46%; }
 .char-name { font-size: clamp(14px, 1.05vw, 18px); font-weight: 700; letter-spacing: -.01em; }
 .char-tags { display: flex; gap: 5px; margin-top: 6px; flex-wrap: wrap; }
 .char-tags span { font-size: 8.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line-2); border-radius: 4px; padding: 2px 5px; }
-.char-turn { width: 100%; height: 64px; object-fit: cover; object-position: 50% 6%; border-radius: 6px; margin-top: 8px; opacity: .9; }
+.char-turn { width: 100%; height: clamp(120px, 20vh, 210px); object-fit: cover; object-position: 50% 0; border-radius: 7px; margin-top: 8px; border: 1px solid var(--line-2); }
 .char-turn-close { object-position: 50% 22%; }
 
 /* ============================== 06 · реквизит ============================== */
@@ -604,6 +645,11 @@ body.is-paused .paused-badge { opacity: 1; transform: translate(-50%, 0); }
   .toc-title { font-size: 11.5px; }
   .brand-mark { width: 60px; }
   .intro-title { font-size: clamp(38px, 5.4vw, 80px); }
+  .brand-text small { letter-spacing: .09em; }
+  .scene-intro .intro-title { font-size: clamp(30px, 3.7vw, 54px); }
+  .scene-intro .intro-title span { white-space: normal; }
+  .intro-sub { font-size: 13px; }
+  .sys-copy span { display: none; }
   .skill-grid { gap: 12px; }
   .head-note { max-width: 32ch; }
 }
@@ -613,7 +659,9 @@ body.is-paused .paused-badge { opacity: 1; transform: translate(-50%, 0); }
   .scene { padding-top: 11vh; padding-bottom: 8vh; }
   .split, .split-links { grid-template-columns: 1fr 1fr; gap: 16px; }
   .scene-intro { grid-template-columns: 1fr; gap: 18px; }
-  .intro-robot, .head-note, .hintbar-text { display: none; }
+  .intro-robot, .intro-media, .head-note, .hintbar-text { display: none; }
+  .scene-intro .intro-title { font-size: clamp(34px, 6vw, 64px); }
+  .scene-intro .intro-title span { white-space: normal; }
   .scene-head h2 { font-size: clamp(22px, 3vw, 32px); }
   .lead { font-size: 12px; }
   .steps li { font-size: 11px; padding-bottom: 10px; }
@@ -641,7 +689,7 @@ body.is-paused .paused-badge { opacity: 1; transform: translate(-50%, 0); }
 @media (max-height: 720px) {
   .scene { padding-top: 9.5vh; }
   .intro-title { font-size: clamp(34px, 4.6vw, 76px); }
-  .char-turn { height: 40px; }
+  .char-turn { height: 104px; }
   .steps li { padding-bottom: 1.2vh; }
 }
 

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="description" content="IIRobot — анимационная презентация способностей: переосмысление сценария, ассеты локаций, персонажей и реквизита, расшот и связанные ассеты. 3 минуты.">
-<title>IIRobot — 4 навыка за 3 минуты</title>
+<meta name="description" content="iiRobot — Production Assistant для synx engine: сценарий, ассеты мира, расшот и связанные ассеты на проекте sinX. 3 минуты.">
+<title>iiRobot — Production Assistant для synx engine</title>
 <link rel="icon" href="../../static/app_icon.png">
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -18,7 +18,7 @@
     <div class="toc-head">
       <div class="toc-brand">
         <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-text"><b>IIRobot</b><small>4 навыка · 3 минуты</small></span>
+        <span class="brand-text"><b>iiRobot</b><small>Production Assistant</small></span>
       </div>
       <button class="toc-toggle" id="toc-toggle" type="button"
               title="Свернуть оглавление (T)" aria-label="Свернуть оглавление" aria-expanded="true">‹</button>
@@ -59,54 +59,67 @@
       </div>
       <div class="topbar-right">
         <span class="live-dot" aria-hidden="true"></span>
-        <span class="topbar-note">SYNX AI ROBOT · DEMO</span>
+        <span class="topbar-note">IIROBOT · PRODUCTION ASSISTANT</span>
       </div>
     </header>
 
     <div class="scenes" id="scenes">
 
-      <!-- 01 · интро · 12 с -->
+      <!-- 01 · интро · 16 с -->
       <section class="scene scene-intro" data-title="Пролог" data-kicker="Пролог"
-               data-duration="12">
-        <div class="intro-robot a-scale" style="--d:.15s">
-          <div class="robot-ring"></div>
-          <div class="robot-ring ring-2"></div>
-          <svg class="robot" viewBox="0 0 200 220" role="img" aria-label="Робот">
-            <defs>
-              <linearGradient id="rg" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stop-color="#f0a54a"/><stop offset="1" stop-color="#7fb7ff"/>
-              </linearGradient>
-            </defs>
-            <rect x="36" y="52" width="128" height="98" rx="30" fill="none" stroke="url(#rg)" stroke-width="2.5"/>
-            <circle cx="78" cy="98" r="9" fill="#f0a54a"/>
-            <circle cx="122" cy="98" r="9" fill="#7fb7ff"/>
-            <path d="M76 126c14 10 34 10 48 0" fill="none" stroke="#e9eef6" stroke-width="2.5" stroke-linecap="round"/>
-            <path d="M100 52V30" stroke="#e9eef6" stroke-width="2.5" stroke-linecap="round"/>
-            <circle cx="100" cy="24" r="6" fill="none" stroke="#f0a54a" stroke-width="2.5"/>
-            <path d="M36 82H22M164 82h14M36 118H22M164 118h14" stroke="url(#rg)" stroke-width="2.5" stroke-linecap="round"/>
-            <path d="M66 150v22h68v-22" fill="none" stroke="url(#rg)" stroke-width="2.5" stroke-linejoin="round"/>
-          </svg>
-          <span class="robot-shadow"></span>
+               data-duration="16">
+        <div class="intro-copy">
+          <div class="kicker a" style="--d:.05s">SYNX ENGINE · ПРОДАКШН-АССИСТЕНТ</div>
+          <h1 class="intro-title">
+            <span class="intro-name a" style="--d:.16s">iiRobot</span>
+            <span class="grad a" style="--d:.32s">Production Assistant</span>
+          </h1>
+          <p class="intro-sub a" style="--d:.5s">
+            AI-ассистент продакшена. Предназначен для работы с <b>synx engine</b> —
+            системой управления производством.
+          </p>
+          <p class="lead a" style="--d:.62s">
+            Понимает сценарий и проект, собирает ассеты мира, режет сцену
+            на шоты, проставляет связи и публикует версии — в диалоге, без ручной рутины.
+          </p>
+
+          <div class="intro-system a" style="--d:.78s">
+            <div class="sys-logo"><span>synx</span><i>engine</i></div>
+            <div class="sys-copy">
+              <b>Проекты · задачи · ассеты · версии</b>
+              <span>production-трекер · synks.ru</span>
+            </div>
+            <div class="sys-demo">
+              <span>демо-проект</span>
+              <b>sinX</b>
+              <i>14 секвенций · 94 шота</i>
+            </div>
+          </div>
+
+          <div class="intro-chips">
+            <span class="chip a" style="--d:.9s">сценарий</span>
+            <span class="chip a" style="--d:.97s">локации</span>
+            <span class="chip a" style="--d:1.04s">персонажи</span>
+            <span class="chip a" style="--d:1.11s">реквизит</span>
+            <span class="chip a" style="--d:1.18s">шоты</span>
+            <span class="chip chip-accent a" style="--d:1.25s">связи и версии</span>
+          </div>
         </div>
 
-        <div class="intro-copy">
-          <div class="kicker a" style="--d:.05s">SYNX · ПРОДАКШН-АССИСТЕНТ</div>
-          <h1 class="intro-title">
-            <span class="a" style="--d:.18s">Не «нарисуй красиво».</span>
-            <span class="grad a" style="--d:.36s">А «собери серию».</span>
-          </h1>
-          <p class="lead a" style="--d:.58s">
-            Робот читает сценарий, переосмысляет его, создаёт ассеты мира
-            и режет сцену на шоты — с учётом того, что уже есть в проекте.
-          </p>
-          <div class="intro-chips">
-            <span class="chip a" style="--d:.72s">сценарий</span>
-            <span class="chip a" style="--d:.8s">локации</span>
-            <span class="chip a" style="--d:.88s">персонажи</span>
-            <span class="chip a" style="--d:.96s">реквизит</span>
-            <span class="chip a" style="--d:1.04s">шоты</span>
-            <span class="chip chip-accent a" style="--d:1.12s">связи и версии</span>
-          </div>
+        <div class="intro-media">
+          <figure class="shot-frame intro-shot-main a-right" style="--d:.3s">
+            <div class="frame-bar"><span></span><span></span><span></span><em>iiRobot · Production Assistant</em></div>
+            <div class="frame-img">
+              <img src="img/ui-intro-chat.png" alt="iiRobot Production Assistant: диалог с проектом sinX">
+              <span class="scan"></span>
+            </div>
+          </figure>
+          <figure class="shot-frame intro-shot-mini a-right" style="--d:.62s">
+            <div class="frame-bar"><span></span><span></span><span></span><em>synx engine · проект sinX</em></div>
+            <div class="frame-img">
+              <img src="img/ui-sinx-project.png" alt="Проект sinX в synx engine: ассеты, связи и версии">
+            </div>
+          </figure>
         </div>
       </section>
 
@@ -132,9 +145,9 @@
             <div class="skill-visual visual-script" aria-hidden="true">
               <div class="vs-ui"><img src="img/ui-scenario.png" alt=""></div>
               <div class="vs-strip">
-                <img src="img/shot-70.jpg" alt="">
-                <img src="img/shot-83.jpg" alt="">
-                <img src="img/shot-109.jpg" alt="">
+                <img src="img/shot-s001-0010.jpg" alt="">
+                <img src="img/shot-s001-0020.jpg" alt="">
+                <img src="img/shot-s001-0070.jpg" alt="">
               </div>
             </div>
           </article>
@@ -144,9 +157,9 @@
             <h3>Ассеты мира</h3>
             <p>Локации, персонажи и реквизит — в едином арт-дирекшне и с нужных ракурсов.</p>
             <div class="skill-visual visual-assets" aria-hidden="true">
-              <img src="img/loc-fog.jpg" alt="">
-              <img src="img/char-helga.jpg" alt="">
-              <img src="img/prop-passport-front.jpg" alt="">
+              <img src="img/loc-argus-hall.jpg" alt="">
+              <img src="img/chr-elara.jpg" alt="">
+              <img src="img/prop-dome-screen.jpg" alt="">
             </div>
           </article>
 
@@ -155,9 +168,9 @@
             <h3>Расшот по сценарию</h3>
             <p>Режет сцену на планы и ракурсы: общий, средний, деталь — по тому, что происходит.</p>
             <div class="skill-visual visual-shots" aria-hidden="true">
-              <img src="img/shot-83.jpg" alt="">
-              <img src="img/shot-70.jpg" alt="">
-              <img src="img/shot-109.jpg" alt="">
+              <img src="img/shot-s001-0010.jpg" alt="">
+              <img src="img/shot-s001-0040.jpg" alt="">
+              <img src="img/shot-s001-0070.jpg" alt="">
             </div>
           </article>
 
@@ -181,7 +194,7 @@
                 <g font-family="inherit" font-size="10">
                   <rect x="4" y="116" width="78" height="44" rx="9" fill="rgba(127,183,255,.08)" stroke="rgba(127,183,255,.5)"/>
                   <text x="43" y="135" fill="#dfe8f4" text-anchor="middle" font-size="9">Сценарий</text>
-                  <text x="43" y="149" fill="#8d99a9" text-anchor="middle" font-size="8">14 секвенций</text>
+                  <text x="43" y="149" fill="#8d99a9" text-anchor="middle" font-size="8">14 секв. · 94 шота</text>
 
                   <rect x="112" y="34" width="64" height="36" rx="8" fill="rgba(255,255,255,.04)" stroke="rgba(255,255,255,.16)"/>
                   <text x="144" y="56" fill="#dfe8f4" text-anchor="middle" font-size="9">шоты</text>
@@ -191,11 +204,11 @@
                   <text x="144" y="228" fill="#dfe8f4" text-anchor="middle" font-size="9">ракурсы</text>
 
                   <rect x="206" y="32" width="90" height="40" rx="8" fill="rgba(240,165,74,.10)" stroke="rgba(240,165,74,.5)"/>
-                  <text x="251" y="56" fill="#f4c084" text-anchor="middle" font-size="9">локации ×6</text>
+                  <text x="251" y="56" fill="#f4c084" text-anchor="middle" font-size="9">локации ×7</text>
                   <rect x="206" y="118" width="90" height="40" rx="8" fill="rgba(240,165,74,.10)" stroke="rgba(240,165,74,.5)"/>
                   <text x="251" y="142" fill="#f4c084" text-anchor="middle" font-size="9">персонажи ×6</text>
                   <rect x="206" y="204" width="90" height="40" rx="8" fill="rgba(240,165,74,.10)" stroke="rgba(240,165,74,.5)"/>
-                  <text x="251" y="228" fill="#f4c084" text-anchor="middle" font-size="9">реквизит ×14</text>
+                  <text x="251" y="228" fill="#f4c084" text-anchor="middle" font-size="9">реквизит ×15</text>
                 </g>
                 <g fill="#f0a54a">
                   <circle cx="82" cy="138" r="3.5"/>
@@ -237,9 +250,9 @@
           </div>
 
           <figure class="shot-frame frame-ui a-right" style="--d:.34s">
-            <div class="frame-bar"><span></span><span></span><span></span><em>IIRobot · Чат</em></div>
+            <div class="frame-bar"><span></span><span></span><span></span><em>iiRobot · Чат</em></div>
             <div class="frame-img">
-              <img src="img/ui-scenario.png" alt="Разбор сценария в чате IIRobot">
+              <img src="img/ui-scenario.png" alt="Разбор сценария в чате iiRobot">
               <span class="scan"></span>
               <span class="overlay-box box-a"></span>
               <span class="overlay-box box-b"></span>
@@ -266,34 +279,34 @@
 
         <div class="loc-grid">
           <figure class="loc loc-main a-scale" style="--d:.34s">
-            <img src="img/loc-fog.jpg" alt="Туманная площадь у здания" class="kb">
-            <figcaption><b>Туман снаружи</b><span>общий план · атмосфера</span></figcaption>
+            <img src="img/loc-argus-hall.jpg" alt="Центральный зал Argus под куполом" class="kb">
+            <figcaption><b>Центральный зал Argus</b><span>общий план · ночь</span></figcaption>
           </figure>
           <figure class="loc a-scale" style="--d:.44s">
-            <img src="img/loc-basement.jpg" alt="Подвальная аудитория" class="kb">
-            <figcaption><b>Подвал</b><span>разрушенный класс</span></figcaption>
+            <img src="img/loc-analysis.jpg" alt="Центр анализа" class="kb">
+            <figcaption><b>Центр анализа</b><span>серверные стойки</span></figcaption>
           </figure>
           <figure class="loc a-scale" style="--d:.54s">
-            <img src="img/loc-vestibule.jpg" alt="Вестибюль" class="kb">
-            <figcaption><b>Вестибюль</b><span>мрамор · ночь</span></figcaption>
+            <img src="img/loc-conference.jpg" alt="Переговорная" class="kb">
+            <figcaption><b>Переговорная</b><span>обратный ракурс</span></figcaption>
           </figure>
           <figure class="loc a-scale" style="--d:.64s">
-            <img src="img/loc-side.jpg" alt="Боковая комната" class="kb">
-            <figcaption><b>Боковая комната</b><span>обратный ракурс</span></figcaption>
+            <img src="img/loc-corridor.jpg" alt="Коридор и офис Элары" class="kb">
+            <figcaption><b>Коридор · офис Элары</b><span>проход · стекло</span></figcaption>
           </figure>
           <figure class="loc loc-detail a-scale" style="--d:.74s">
-            <img src="img/loc-clock.jpg" alt="Часы в вестибюле" class="kb">
-            <figcaption><b>Часы</b><span>23:55 · деталь</span></figcaption>
+            <img src="img/loc-director.jpg" alt="Кабинет директора" class="kb">
+            <figcaption><b>Кабинет директора</b><span>панорама · Земля</span></figcaption>
           </figure>
           <figure class="loc loc-detail a-scale" style="--d:.84s">
-            <img src="img/loc-reagents.jpg" alt="Реагенты в подвале" class="kb">
-            <figcaption><b>Реагенты</b><span>предметы сцены</span></figcaption>
+            <img src="img/loc-lunar.jpg" alt="Лунная поверхность" class="kb">
+            <figcaption><b>Лунная поверхность</b><span>внешний план</span></figcaption>
           </figure>
         </div>
 
         <div class="strip-note a" style="--d:1s">
           <span class="dot"></span>
-          Одна локация — до пяти ракурсов. Каждый следующий кадр остаётся в том же мире.
+          Одна локация — до семи ракурсов и версий. Каждый следующий кадр остаётся в том же мире.
         </div>
       </section>
 
@@ -313,36 +326,36 @@
 
         <div class="char-grid">
           <article class="char a char-1" style="--d:.34s">
-            <div class="char-hero"><img src="img/char-arthur.jpg" alt="Артур — hero-кадр" class="kb"></div>
+            <div class="char-hero"><img src="img/chr-elara.jpg" alt="Элара Васкес — портрет" class="kb"></div>
             <div class="char-card">
-              <div class="char-name">Артур</div>
-              <div class="char-tags"><span>hero</span><span>turnaround</span><span>close-up</span></div>
-              <img class="char-turn" src="img/char-arthur-turn.jpg" alt="Артур — turnaround">
+              <div class="char-name">Элара Васкес</div>
+              <div class="char-tags"><span>hero</span><span>turnaround</span><span>hands</span></div>
+              <img class="char-turn" src="img/chr-elara-sheet.jpg" alt="Элара Васкес — паспорт персонажа">
             </div>
           </article>
 
           <article class="char a char-2" style="--d:.48s">
-            <div class="char-hero"><img src="img/char-helga.jpg" alt="Хельга Вольк — hero-кадр" class="kb"></div>
+            <div class="char-hero"><img src="img/chr-ivar.jpg" alt="Ивар Лунд — портрет" class="kb"></div>
             <div class="char-card">
-              <div class="char-name">Хельга Вольк</div>
-              <div class="char-tags"><span>hero</span><span>turnaround</span><span>close-up</span></div>
-              <img class="char-turn" src="img/char-helga-turn.jpg" alt="Хельга Вольк — turnaround">
+              <div class="char-name">Ивар Лунд</div>
+              <div class="char-tags"><span>hero</span><span>turnaround</span><span>front / back</span></div>
+              <img class="char-turn" src="img/chr-ivar-sheet.jpg" alt="Ивар Лунд — паспорт персонажа">
             </div>
           </article>
 
           <article class="char a char-3" style="--d:.62s">
-            <div class="char-hero"><img src="img/char-gromov.jpg" alt="Громов — hero-кадр" class="kb"></div>
+            <div class="char-hero"><img src="img/chr-kai.jpg" alt="Доктор Кай Финн — портрет" class="kb"></div>
             <div class="char-card">
-              <div class="char-name">Громов</div>
-              <div class="char-tags"><span>hero</span><span>close-up</span></div>
-              <img class="char-turn char-turn-close" src="img/char-gromov-close.jpg" alt="Громов — крупный план">
+              <div class="char-name">Доктор Кай Финн</div>
+              <div class="char-tags"><span>hero</span><span>expressions</span><span>full body</span></div>
+              <img class="char-turn" src="img/chr-kai-sheet.jpg" alt="Кай Финн — паспорт персонажа">
             </div>
           </article>
         </div>
 
         <div class="strip-note a" style="--d:.8s">
           <span class="dot"></span>
-          Один персонаж — несколько состояний: портрет, полный рост, разворот, крупный план.
+          Один персонаж — паспорт с состояниями: портрет, полный рост, разворот, крупный план.
         </div>
       </section>
 
@@ -355,31 +368,37 @@
             <h2 class="a" style="--d:.14s">Реквизит: предмет с историей</h2>
           </div>
           <p class="head-note a" style="--d:.3s">
-            Вещь должна читаться в кадре крупным планом и совпадать
-            в каждом появлении — как паспорт Иоанна IV.
+            От кружки в коридоре до купола Argus: предмет задаёт масштаб
+            базы и остаётся узнаваемым в каждом кадре.
           </p>
         </div>
 
         <div class="prop-grid">
           <figure class="prop prop-main a-scale" style="--d:.34s">
-            <img src="img/prop-passport-close.jpg" alt="Паспорт Иоанна IV — крупный план" class="kb">
+            <img src="img/prop-dome-screen.jpg" alt="Экран купола Argus" class="kb">
             <figcaption>
-              <b>Паспорт Иоанна IV</b>
-              <span>5 ракурсов: front · 3/4 · close · profile · back</span>
+              <b>Экран купола Argus</b>
+              <span>проекционный shell · главный объект сцены</span>
             </figcaption>
-            <span class="prop-badge">5 ракурсов</span>
+            <span class="prop-badge">15 объектов</span>
           </figure>
 
           <div class="prop-views">
-            <figure class="prop a-scale" style="--d:.46s"><img src="img/prop-passport-front.jpg" alt="Паспорт — фронт"></figure>
-            <figure class="prop a-scale" style="--d:.56s"><img src="img/prop-passport-34.jpg" alt="Паспорт — три четверти"></figure>
-            <figure class="prop prop-clock a-scale" style="--d:.66s">
-              <img src="img/loc-clock.jpg" alt="Часы в вестибюле">
-              <figcaption><b>Часы · 23:55</b><span>держат время сцены</span></figcaption>
+            <figure class="prop a-scale" style="--d:.46s">
+              <img src="img/prop-analyst-terminal.jpg" alt="Терминал аналитика">
+              <figcaption><b>Терминал</b><span>пульт аналитика</span></figcaption>
             </figure>
-            <figure class="prop prop-paint a-scale" style="--d:.76s">
-              <img src="img/prop-painting.jpg" alt="Портрет Иоанна IV">
-              <figcaption><b>Портрет</b><span>картина в кадре</span></figcaption>
+            <figure class="prop a-scale" style="--d:.56s">
+              <img src="img/prop-coffee-cup.jpg" alt="Кружка в коридоре">
+              <figcaption><b>Кружка</b><span>жизнь в коридоре</span></figcaption>
+            </figure>
+            <figure class="prop a-scale" style="--d:.66s">
+              <img src="img/prop-hologram.jpg" alt="Голографический проектор">
+              <figcaption><b>Голопроектор</b><span>FX · схема в воздухе</span></figcaption>
+            </figure>
+            <figure class="prop a-scale" style="--d:.76s">
+              <img src="img/prop-airlock.jpg" alt="Внешний шлюзовой люк">
+              <figcaption><b>Шлюз</b><span>вход на базу</span></figcaption>
             </figure>
           </div>
         </div>
@@ -401,16 +420,16 @@
 
         <div class="storyboard">
           <figure class="frame a-scale" style="--d:.34s">
-            <img src="img/shot-83.jpg" alt="Общий план аудитории">
-            <figcaption><span class="plan">общий</span> Аудитория · герой входит</figcaption>
+            <img src="img/shot-s001-0010.jpg" alt="Общий план центрального зала Argus">
+            <figcaption><span class="plan">общий</span> Купол Argus · смена</figcaption>
           </figure>
           <figure class="frame a-scale" style="--d:.46s">
-            <img src="img/shot-70.jpg" alt="Средний план героя">
-            <figcaption><span class="plan">средний</span> Герой садится за парту</figcaption>
+            <img src="img/shot-s001-0020.jpg" alt="Средний план: Финн у терминала">
+            <figcaption><span class="plan">средний</span> Кай Финн у пульта</figcaption>
           </figure>
           <figure class="frame a-scale" style="--d:.58s">
-            <img src="img/shot-109.jpg" alt="Групповой план сцены">
-            <figcaption><span class="plan">групповой</span> Разговор в проходе</figcaption>
+            <img src="img/shot-s001-0070.jpg" alt="Крупный план: Элара">
+            <figcaption><span class="plan">крупный</span> Элара: реакция</figcaption>
           </figure>
           <span class="scan-line" aria-hidden="true"></span>
         </div>
@@ -450,15 +469,15 @@
           <div class="plan-notes">
             <div class="plan-note a" style="--d:.84s"><b>общий</b><span>где мы, как устроено пространство и путь героя</span></div>
             <div class="plan-note a" style="--d:.92s"><b>средний</b><span>что делает герой и в каком он состоянии</span></div>
-            <div class="plan-note a" style="--d:1s"><b>групповой</b><span>кто с кем в кадре и как меняются отношения</span></div>
+            <div class="plan-note a" style="--d:1s"><b>крупный</b><span>что чувствует герой и на чём держится сцена</span></div>
           </div>
         </div>
 
         <div class="shot-stats">
           <div class="stat a" style="--d:1s"><b>14</b><span>секвенций</span></div>
           <div class="stat a" style="--d:1.07s"><b>94</b><span>шота</span></div>
-          <div class="stat a" style="--d:1.14s"><b>26</b><span>ассетов</span></div>
-          <div class="stat a" style="--d:1.21s"><b>6</b><span>локаций</span></div>
+          <div class="stat a" style="--d:1.14s"><b>31</b><span>ассет</span></div>
+          <div class="stat a" style="--d:1.21s"><b>7</b><span>локаций</span></div>
         </div>
 
         <div class="strip-note a" style="--d:1.3s">
@@ -499,9 +518,9 @@
           </div>
 
           <figure class="shot-frame frame-ui frame-tilt a-right" style="--d:.34s">
-            <div class="frame-bar"><span></span><span></span><span></span><em>IIRobot · связи шотов</em></div>
+            <div class="frame-bar"><span></span><span></span><span></span><em>iiRobot · связи шотов</em></div>
             <div class="frame-img">
-              <img src="img/ui-linked.png" alt="Связанные ассеты шотов в IIRobot">
+              <img src="img/ui-linked.png" alt="Связанные ассеты шотов в iiRobot">
               <span class="scan"></span>
             </div>
           </figure>
@@ -514,6 +533,11 @@
         <div class="final-wrap">
           <div class="final-robot a-scale" style="--d:.1s">
             <svg viewBox="0 0 200 220" aria-hidden="true">
+              <defs>
+                <linearGradient id="rg" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#f0a54a"/><stop offset="1" stop-color="#7fb7ff"/>
+                </linearGradient>
+              </defs>
               <rect x="36" y="52" width="128" height="98" rx="30" fill="none" stroke="url(#rg)" stroke-width="2.5"/>
               <circle cx="78" cy="98" r="9" fill="#f0a54a"/>
               <circle cx="122" cy="98" r="9" fill="#7fb7ff"/>
@@ -530,7 +554,7 @@
           </p>
           <div class="final-actions a" style="--d:.56s">
             <button class="btn-replay" id="replay" type="button">Смотреть заново</button>
-            <span class="final-meta">IIRobot 1.0.0 · <code>github.com/jjm-github/synx_ai_robot</code></span>
+            <span class="final-meta">iiRobot 1.0.0 · <code>github.com/jjm-github/synx_ai_robot</code></span>
           </div>
           <div class="final-note a" style="--d:.72s">
             Навыки связаны между собой: связи, которые робот проставил на прошлом шаге,
@@ -545,7 +569,7 @@
     <div class="paused-badge" id="paused-badge">Пауза · Space</div>
 
     <footer class="hintbar">
-      <span class="hintbar-brand"><span class="brand-mark small"></span> IIRobot</span>
+      <span class="hintbar-brand"><span class="brand-mark small"></span> iiRobot</span>
       <span class="hintbar-text">← → сцены · Space пауза · T оглавление · F полный экран</span>
       <span class="hintbar-right" id="hintbar-right">01 / 09</span>
     </footer>
