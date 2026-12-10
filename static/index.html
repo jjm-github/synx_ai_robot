@@ -44,7 +44,7 @@
 
     <section class="view" id="view-tasks">
       <div class="toolbar">
-        <input class="input grow" id="task-filter" placeholder="Фильтр по шоту, задаче, боту, этапу...">
+        <input class="input grow" id="task-filter" placeholder="Фильтр по шоту, сущности, задаче, результату, боту, этапу...">
         <select class="input" id="task-status">
           <option value="">все статусы</option>
           <option value="queued">queued</option>
@@ -63,9 +63,10 @@
           <thead>
             <tr>
               <th data-col="id">#</th>
-              <th data-col="shot">Шот</th>
+              <th data-col="shot">Шот / сущность</th>
               <th data-col="task">Задача</th>
               <th data-col="type">Тип</th>
+              <th data-col="media">Результат</th>
               <th data-col="bot">Бот</th>
               <th data-col="status">Статус</th>
               <th data-col="stage">Этап</th>

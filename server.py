@@ -23,7 +23,7 @@ from pydantic import BaseModel
 import console_log
 import db
 from ai import AIClient, AIError
-from config import DATA_DIR, ROOT, load_bots, load_config, save_bots, save_config, save_system_prompt
+from config import APP_VERSION, DATA_DIR, ROOT, load_bots, load_config, save_bots, save_config, save_system_prompt
 import fs_tools
 import mcp_manager
 import pdf_cache
@@ -36,7 +36,7 @@ from chat import (IMAGES as CHAT_IMAGES, UPLOADS as CHAT_UPLOADS,
 from pipeline import manager
 from synx import SynxClient
 
-app = FastAPI(title="iiRobot", version="0.1.0")
+app = FastAPI(title="iiRobot", version=APP_VERSION)
 
 
 @app.middleware("http")
@@ -968,4 +968,5 @@ def console(since: int = 0, limit: int = 3000):
 def meta():
     return {"last_scan": db.get_meta("last_scan"),
             "last_event_sync": db.get_meta("last_event_sync"),
+            "version": APP_VERSION,
             "db": str(db.DB_PATH), "data": str(DATA_DIR)}

@@ -14,7 +14,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "",
     [string]$Iscc = "",
     [switch]$SkipTools
 )
@@ -173,7 +173,17 @@ function Find-Iscc {
 Copy-App
 $python = Find-Python312
 if (-not $python) { Fail "Python 3.12 x64 is required to build Windows wheels. Install it from python.org." }
+if (-not $Version) {
+    Push-Location $Root
+    try {
+        $Version = (& $python -c "import config; print(config.APP_VERSION)").Trim()
+    } finally {
+        Pop-Location
+    }
+    if (-not $Version) { Fail "Could not read APP_VERSION from config.py" }
+}
 Ok "Build Python: $python"
+Ok "Version: $Version"
 
 Get-WindowsWheels $python
 Get-PythonInstaller

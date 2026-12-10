@@ -15,7 +15,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 APP="iiRobot"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-$(cd "$ROOT" && python3 -c 'import config; print(config.APP_VERSION)')}"
 PY="${PYTHON:-python3}"
 BUILD="$ROOT/build/macos"
 DIST="$ROOT/dist"

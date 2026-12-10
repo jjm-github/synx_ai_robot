@@ -217,13 +217,21 @@ def start(project: str, locations: list[str] | None, views: int = 9,
     running = is_running()
     if running:
         return {**running, "already_running": True}
-    args = [sys.executable, str(ROOT / "passport_batch.py"),
-            "--project", project, "--views", str(views), "--bot", bot]
+    if getattr(sys, "frozen", False):
+        # PyInstaller кладёт модули в PYZ, а не в .py-файлы: бинарник
+        # перезапускает сам себя через --iirobot-module.
+        args = [sys.executable, "--iirobot-module", "passport_batch",
+                "--project", project, "--views", str(views), "--bot", bot]
+        cwd = str(DATA_DIR)
+    else:
+        args = [sys.executable, str(ROOT / "passport_batch.py"),
+                "--project", project, "--views", str(views), "--bot", bot]
+        cwd = str(ROOT)
     locs = locations or ["all"]
     args += ["--locations", ",".join(locs)]
     LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     log = (DATA_DIR / "logs" / "passport_batch.out").open("ab")
-    proc = subprocess.Popen(args, cwd=str(ROOT), stdin=subprocess.DEVNULL,
+    proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.DEVNULL,
                             stdout=log, stderr=subprocess.STDOUT,
                             start_new_session=True)
     status = {"pid": proc.pid, "project": project, "views": views,

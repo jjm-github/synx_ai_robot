@@ -195,9 +195,13 @@
       var filesHtml = files.length ? '<div class="msg-files">' + files.map(chatFileHtml).join("") + "</div>" : "";
       var textHtml = isUser ? '<div class="msg-text">' + esc(m.content || "").replace(/\n/g, "<br>") + "</div>" : '<div class="msg-text markdown-body">' + mdHtml(m.content || "") + "</div>";
       var usage = m.usage && (m.usage.input || m.usage.output) ? '<div class="msg-meta">токены: ' + (m.usage.input || 0) + " / " + (m.usage.output || 0) + "</div>" : "";
-      var progressHtml = progressTableHtml(m.progress || []);
+      var progressHtml = assistantProgressHtml(m.progress || []);
+      var hasReports = (m.progress || []).some(function (e) { return e && e.type === "report"; });
       var playlist = m.playlist_text ? '<div class="playlist-card"><div class="playlist-card-head"><b>Плейлист Synx</b><button class="btn" data-copy-playlist>Скопировать</button></div><details><summary>Показать текст плейлиста</summary><pre>' + esc(m.playlist_text) + '</pre></details></div>' : "";
-      wrap.innerHTML = '<div class="msg-avatar">' + (isUser ? "a" : "ii") + '</div><div class="msg-bubble">' + textHtml + imgHtml + filesHtml + progressHtml + playlist + usage + "</div>";
+      var bodyHtml = hasReports
+        ? progressHtml + textHtml + imgHtml + filesHtml + playlist + usage
+        : textHtml + imgHtml + filesHtml + progressHtml + playlist + usage;
+      wrap.innerHTML = '<div class="msg-avatar">' + (isUser ? "i" : "ii") + '</div><div class="msg-bubble">' + bodyHtml + "</div>";
       box.appendChild(wrap);
     });
     box.querySelectorAll(".msg-text code").forEach(function (c) {
@@ -278,11 +282,51 @@
       '</span><span class="job-log-speed" title="токенов выхода в секунду">' + speed +
       '</span></div>';
   }
+  function jobLogAction(rows) {
+    for (var i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].kind === "stage" && rows[i].text) return rows[i].text;
+    }
+    return "шаг";
+  }
   function progressTableHtml(events) {
     var rows = buildJobLogRows(events);
     if (!rows.length) return "";
-    return '<details class="msg-progress"><summary>Этапы выполнения</summary><div>' +
+    return '<details class="msg-progress"><summary><span class="progress-arrow">&gt;&gt;&gt;</span> ' +
+      esc(jobLogAction(rows)) + '</summary><div>' +
       jobLogHeadHtml() + rows.map(jobLogRowHtml).join("") + '</div></details>';
+  }
+  function progressSegments(events) {
+    var list = Array.isArray(events) ? events : [];
+    var segments = [];
+    var current = [];
+    list.forEach(function (e) {
+      if (e && e.type === "report") {
+        segments.push({events: current, report: String(e.text || "")});
+        current = [];
+      } else if (e) {
+        current.push(e);
+      }
+    });
+    segments.push({events: current, report: ""});
+    return segments;
+  }
+  function assistantProgressHtml(events) {
+    var segments = progressSegments(events);
+    var hasReports = segments.some(function (s) { return !!s.report; });
+    if (!hasReports) return progressTableHtml(events);
+    var html = "";
+    segments.forEach(function (seg) {
+      var rows = buildJobLogRows(seg.events);
+      if (rows.length) {
+        html += '<details class="msg-progress"><summary><span class="progress-arrow">&gt;&gt;&gt;</span> ' +
+          esc(jobLogAction(rows)) + '</summary><div>' +
+          jobLogHeadHtml() + rows.map(jobLogRowHtml).join("") + '</div></details>';
+      }
+      if (seg.report) {
+        html += '<div class="msg-report markdown-body">' + mdHtml(seg.report) + '</div>';
+      }
+    });
+    return html;
   }
   function renderChatTabs(sessions) {
     var box = $("chat-tabs");
@@ -676,41 +720,106 @@
     var files = refs.filter(function (im) { return !isImageRef(im); });
     var imgHtml = imgs.map(function (im) { return '<img src="' + esc(im.url) + '" data-chat-image="1" alt="">'; }).join("");
     var filesHtml = files.length ? '<div class="msg-files">' + files.map(chatFileHtml).join("") + '</div>' : "";
-    wrap.innerHTML = '<div class="msg-avatar">a</div><div class="msg-bubble"><div class="msg-text">' + esc(text || "").replace(/\n/g, "<br>") + '</div>' +
+    wrap.innerHTML = '<div class="msg-avatar">i</div><div class="msg-bubble"><div class="msg-text">' + esc(text || "").replace(/\n/g, "<br>") + '</div>' +
       (imgHtml ? '<div class="msg-images">' + imgHtml + '</div>' : "") + filesHtml + '</div>';
     box.appendChild(wrap); box.scrollTop = box.scrollHeight;
     return wrap;
   }
-  function appendThinkingBubble(job) {
-    var box = $("chat-messages");
-    var expanded = !!(job && job.expanded);
+  function chatNearBottom(box) {
+    return !box || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  }
+  function createThinkingBubble(current) {
     var wrap = document.createElement("div");
-    wrap.className = "msg assistant" + (expanded ? "" : " thinking-collapsed");
-    wrap.id = "chat-thinking";
+    wrap.className = "msg assistant thinking-collapsed";
+    wrap.dataset.liveJob = "1";
+    if (current) wrap.id = "chat-thinking";
     wrap.innerHTML = '<div class="msg-avatar">ii</div><div class="msg-bubble">' +
-      '<div class="thinking-row" id="thinking-toggle" title="Показать или скрыть шаги">' +
-      '<span class="thinking-dots"><i></i><i></i><i></i></span>' +
-      '<span id="thinking-text">Анализирую запрос...</span>' +
-      '<span class="thinking-chevron">' + (expanded ? "▾" : "▸") + '</span></div>' +
-      '<div class="job-log" id="job-log">' + jobLogHeadHtml() + '</div>' +
-      '<div class="job-images" id="job-images"></div>' +
-      '<div class="thinking-footer"><button class="btn danger hidden" id="chat-stop" title="Остановить ответ">■ Стоп</button>' +
-      '<button class="btn" id="chat-console" type="button" title="Консоль робота (` или ё)">&gt;_</button></div>' +
+      '<div class="thinking-row" title="Показать или скрыть шаги">' +
+      '<span class="thinking-arrow">&gt;&gt;&gt;</span>' +
+      '<span class="thinking-text">Анализирую запрос...</span>' +
+      '<span class="thinking-chevron">▸</span></div>' +
+      '<div class="job-log">' + jobLogHeadHtml() + '</div>' +
+      '<div class="job-images"></div>' +
+      '<div class="thinking-footer"></div>' +
       '</div>';
-    var stop = wrap.querySelector("#chat-stop");
-    if (stop) stop.addEventListener("click", stopChatJob);
-    var consoleBtn = wrap.querySelector("#chat-console");
-    if (consoleBtn) consoleBtn.addEventListener("click", openConsoleWindow);
-    wrap.querySelector("#thinking-toggle").addEventListener("click", function () {
+    var row = wrap.querySelector(".thinking-row");
+    if (row) row.addEventListener("click", function () {
       var collapsed = wrap.classList.toggle("thinking-collapsed");
-      var j = currentChatJob();
-      if (j) j.expanded = !collapsed;
       var chev = wrap.querySelector(".thinking-chevron");
       if (chev) chev.textContent = collapsed ? "▸" : "▾";
     });
-    box.appendChild(wrap);
-    box.scrollTop = box.scrollHeight;
+    if (current) {
+      var footer = wrap.querySelector(".thinking-footer");
+      footer.innerHTML = '<button class="btn danger hidden" id="chat-stop" title="Остановить ответ">■ Стоп</button>' +
+        '<button class="btn" id="chat-console" type="button" title="Консоль робота (` или ё)">&gt;_</button>';
+      var stop = wrap.querySelector("#chat-stop");
+      if (stop) stop.addEventListener("click", stopChatJob);
+      var consoleBtn = wrap.querySelector("#chat-console");
+      if (consoleBtn) consoleBtn.addEventListener("click", openConsoleWindow);
+    }
     return wrap;
+  }
+  function appendThinkingBubble(job) {
+    var box = $("chat-messages");
+    var near = chatNearBottom(box);
+    var wrap = createThinkingBubble(true);
+    box.appendChild(wrap);
+    if (near) box.scrollTop = box.scrollHeight;
+    return wrap;
+  }
+  function renderThinkingEvents(wrap, events) {
+    if (!wrap) return;
+    var log = wrap.querySelector(".job-log");
+    if (log) {
+      log.innerHTML = jobLogHeadHtml() + buildJobLogRows(events).map(jobLogRowHtml).join("");
+      log.scrollTop = log.scrollHeight;
+    }
+    var lastStage = null;
+    (events || []).forEach(function (evt) {
+      if (evt && evt.type === "stage" && evt.text) lastStage = evt.text;
+    });
+    var th = wrap.querySelector(".thinking-text");
+    if (th && lastStage) th.textContent = lastStage;
+    var jb = wrap.querySelector(".job-images");
+    if (jb) {
+      jb.innerHTML = "";
+      (events || []).forEach(function (evt) {
+        if (evt && evt.type === "image" && evt.image) {
+          var im = document.createElement("img");
+          im.src = evt.image.url; im.dataset.chatImage = "1";
+          im.dataset.title = evt.image.name || "image"; im.alt = "";
+          jb.appendChild(im);
+        }
+      });
+    }
+  }
+  function finalizeThinkingBubble(events) {
+    var wrap = $("chat-thinking");
+    if (!wrap) return null;
+    wrap.removeAttribute("id");
+    wrap.querySelectorAll("[id]").forEach(function (n) { n.removeAttribute("id"); });
+    wrap.classList.add("thinking-collapsed");
+    wrap.dataset.finalized = "1";
+    renderThinkingEvents(wrap, events);
+    var dots = wrap.querySelector(".thinking-dots");
+    if (dots) dots.remove();
+    var chev = wrap.querySelector(".thinking-chevron");
+    if (chev) chev.textContent = "▸";
+    var footer = wrap.querySelector(".thinking-footer");
+    if (footer) footer.remove();
+    return wrap;
+  }
+  function appendReportBubble(text) {
+    if (!text) return;
+    var box = $("chat-messages");
+    var near = chatNearBottom(box);
+    var wrap = document.createElement("div");
+    wrap.className = "msg assistant";
+    wrap.dataset.liveJob = "1";
+    wrap.innerHTML = '<div class="msg-avatar">ii</div><div class="msg-bubble">' +
+      '<div class="msg-report markdown-body">' + mdHtml(text) + '</div></div>';
+    box.appendChild(wrap);
+    if (near) box.scrollTop = box.scrollHeight;
   }
   var chatJobs = {};
   function currentChatJob() { return chatJobs[chatSession] || null; }
@@ -727,42 +836,65 @@
   function fmtJobTokens(n) {
     return Number(n || 0).toLocaleString("ru-RU");
   }
-  function renderJobEvents(job) {
+  function currentSegmentEvents(job) {
     var events = (job && job.events) || [];
-    var log = $("job-log");
-    if (log) {
-      log.innerHTML = jobLogHeadHtml() + buildJobLogRows(events).map(jobLogRowHtml).join("");
-      log.scrollTop = log.scrollHeight;
+    var out = [];
+    for (var i = job.segmentStart || 0; i < events.length; i++) {
+      if (events[i] && events[i].type === "report") break;
+      out.push(events[i]);
     }
-    var lastStage = null;
-    events.forEach(function (evt) { if (evt && evt.type === "stage" && evt.text) lastStage = evt.text; });
-    var th = $("thinking-text");
-    if (th && lastStage) th.textContent = lastStage;
-    var jb = $("job-images");
-    if (jb) {
-      jb.innerHTML = "";
-      events.forEach(function (evt) {
-        if (evt && evt.type === "image" && evt.image) {
-          var im = document.createElement("img");
-          im.src = evt.image.url; im.dataset.chatImage = "1";
-          im.dataset.title = evt.image.name || "image"; im.alt = "";
-          jb.appendChild(im);
-        }
-      });
+    return out;
+  }
+  function renderJobEvents(job) {
+    var wrap = $("chat-thinking");
+    if (wrap) renderThinkingEvents(wrap, currentSegmentEvents(job));
+  }
+  function consumeReports(job) {
+    for (;;) {
+      var idx = -1;
+      for (var i = job.segmentStart || 0; i < job.events.length; i++) {
+        if (job.events[i] && job.events[i].type === "report") { idx = i; break; }
+      }
+      if (idx < 0) break;
+      var segment = job.events.slice(job.segmentStart || 0, idx);
+      if ($("chat-thinking")) finalizeThinkingBubble(segment);
+      appendReportBubble(job.events[idx].text || "");
+      job.segmentStart = idx + 1;
+      appendThinkingBubble(job);
+      renderJobEvents(job);
     }
   }
   function renderThinkingForCurrent() {
-    var old = $("chat-thinking"); if (old) old.remove();
+    document.querySelectorAll("#chat-messages [data-live-job]").forEach(function (n) { n.remove(); });
     var job = currentChatJob();
     if (!job || job.status === "done") { setChatRunning(false); return; }
-    appendThinkingBubble(job);
-    renderJobEvents(job);
+    var events = job.events || [];
+    var segments = progressSegments(events);
+    var lastReport = -1;
+    events.forEach(function (e, i) { if (e && e.type === "report") lastReport = i; });
+    job.segmentStart = lastReport + 1;
+    segments.forEach(function (seg, i) {
+      if (i < segments.length - 1) {
+        var wrap = createThinkingBubble(false);
+        wrap.dataset.finalized = "1";
+        renderThinkingEvents(wrap, seg.events);
+        var dots = wrap.querySelector(".thinking-dots");
+        if (dots) dots.remove();
+        var footer = wrap.querySelector(".thinking-footer");
+        if (footer) footer.remove();
+        $("chat-messages").appendChild(wrap);
+        if (seg.report) appendReportBubble(seg.report);
+      } else {
+        appendThinkingBubble(job);
+        renderJobEvents(job);
+      }
+    });
     setChatRunning(true);
   }
   async function stopChatJob() {
     var job = currentChatJob();
     if (!job || !job.id) return;
-    var th = $("thinking-text"); if (th) th.textContent = "Прерываю...";
+    var th = document.querySelector("#chat-thinking .thinking-text"); if (th) th.textContent = "Прерываю...";
     try { await api("/api/chat/jobs/" + encodeURIComponent(job.id) + "/stop", { method: "POST" }); }
     catch (e) { toast("Стоп: " + e.message, true); }
   }
@@ -786,7 +918,7 @@
       });
       if (changed && chatSession === sid) {
         if (!$("chat-thinking")) renderThinkingForCurrent();
-        else renderJobEvents(job);
+        else { consumeReports(job); renderJobEvents(job); }
       }
       if (d.status === "done") { job.status = "done"; break; }
       if (d.status === "cancelled") { job.status = "cancelled"; break; }
@@ -813,7 +945,7 @@
     var payload = { session_id: sid, text: text, images: images };
     chatAttachments = []; renderChatChips(); $("chat-input").value = "";
     appendUserBubble(text, images);
-    var job = {id: null, events: [], seen: 0, status: "starting"};
+    var job = {id: null, events: [], seen: 0, status: "starting", segmentStart: 0};
     chatJobs[sid] = job;
     appendThinkingBubble(job);
     setChatRunning(true);
@@ -1843,22 +1975,33 @@
     var map = { queued: "info", running: "warn", paused: "warn", skipped: "", done: "ok", error: "bad" };
     return '<span class="badge ' + (map[s] || "") + '">' + esc(s || "") + "</span>";
   }
+  function mediaBadge(kind, label) {
+    var k = kind === "audio" ? "audio" : "video";
+    return '<span class="badge media-' + k + '">' + esc(label || (k === "audio" ? "звук" : "видео")) + "</span>";
+  }
+  function entityCell(t) {
+    var name = t.display_name || t.shot || "";
+    var raw = t.shot || "";
+    var sub = (name && raw && name !== raw) ? '<span class="task-sub">' + esc(raw) + "</span>" : "";
+    return '<b title="' + esc(raw) + '">' + esc(name) + "</b>" + sub;
+  }
   function renderTasks() {
     var tb = $("task-table").tBodies[0];
     tb.innerHTML = "";
     state.tasks.forEach(function (t) {
       var tr = document.createElement("tr");
       tr.dataset.id = t.id;
-      tr.dataset.hay = [t.shot, t.task_name, t.task_type, t.bot, t.status, t.stage].join(" ");
+      tr.dataset.hay = [t.display_name, t.shot, t.task_name, t.task_type, t.media_label, t.bot, t.status, t.stage].join(" ");
       if (t.status === "running") tr.classList.add("running");
       if (t.status === "error") tr.classList.add("error");
       if (t.status === "done") tr.classList.add("done");
       var pct = Math.max(0, Math.min(100, Number(t.progress || 0)));
       tr.innerHTML =
         '<td class="num">' + t.id + "</td>" +
-        '<td><b>' + esc(t.shot || "") + "</b></td>" +
+        '<td>' + entityCell(t) + "</td>" +
         '<td class="wrap">' + (t.priority ? '<span class="badge purple" title="Приоритет: сообщение @p.robot">@p.robot</span> ' : "") + esc(t.task_name || "") + "</td>" +
         '<td>' + esc(t.task_type || "") + "</td>" +
+        '<td data-cell="media">' + mediaBadge(t.media_kind, t.media_label) + "</td>" +
         '<td>' + esc(t.bot || "") + "</td>" +
         '<td data-cell="status">' + taskBadge(t.status) + "</td>" +
         '<td data-cell="stage">' + esc(t.stage || "") + "</td>" +
@@ -2024,6 +2167,8 @@
       tr.classList.add("running");
       tr.querySelector('[data-cell="status"]').innerHTML = taskBadge(t.status);
       tr.querySelector('[data-cell="stage"]').textContent = t.stage || "";
+      var media = tr.querySelector('[data-cell="media"]');
+      if (media && t.media_kind) media.innerHTML = mediaBadge(t.media_kind, t.media_label);
       var pct = Math.max(0, Math.min(100, Number(t.progress || 0)));
       tr.querySelector('[data-cell="progress"] .progress').title = pct + "%";
       tr.querySelector('[data-cell="progress"] .progress > i').style.width = pct + "%";

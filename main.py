@@ -19,7 +19,7 @@ from pathlib import Path
 
 import uvicorn
 
-from config import ensure_files, load_config
+from config import APP_VERSION, ensure_files, load_config
 
 
 def _augment_tool_path() -> None:
@@ -95,7 +95,7 @@ class DesktopApi:
             console_api = ConsoleApi()
             try:
                 window = webview.create_window(
-                    "iiRobot — консоль",
+                    f"iiRobot {APP_VERSION} — консоль",
                     self.base_url + "/console",
                     width=1080,
                     height=740,
@@ -263,7 +263,7 @@ def main() -> int:
         )
     width = int(cfg.get("ui", {}).get("window_width", 1500))
     height = int(cfg.get("ui", {}).get("window_height", 960))
-    webview.create_window("iiRobot", url, width=width, height=height,
+    webview.create_window(f"iiRobot {APP_VERSION}", url, width=width, height=height,
                           min_size=(1100, 700), confirm_close=True,
                           js_api=DesktopApi(url))
     gui = "gtk" if platform.system() == "Linux" and importlib.util.find_spec("gi") else None

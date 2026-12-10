@@ -293,6 +293,44 @@ class PipelineManager:
                         f"Версия {res.get('version_code')} опубликована · {name} (паспорт)",
                         task_id=tid, name=res.get("version_code"), url=res.get("url"))
 
+    def _run_script(self, tid: int, task: dict[str, Any], plan: dict[str, Any]) -> None:
+        """Run a queued task made of sequential shell stages."""
+        stages = plan.get("script_stages") or []
+        if not stages:
+            raise PipelineError("script task has no stages")
+        cfg = load_config()
+        work_root = Path(cfg["pipeline"].get("work_root") or "data/work")
+        work = Path(task.get("work_dir") or (work_root / f"task_{tid}"))
+        work.mkdir(parents=True, exist_ok=True)
+        total = max(1, len(stages))
+        for i, stage in enumerate(stages, 1):
+            name = str(stage.get("name") or f"этап {i}")
+            pct = 10 + int(85 * (i - 1) / total)
+            if not self._stage(tid, name, pct):
+                return
+            command = str(stage.get("command") or "")
+            cwd = str(stage.get("cwd") or "").strip() or str(work)
+            timeout = max(30, int(stage.get("timeout") or 3600))
+            result = console_log.run_command(command, shell=True, cwd=cwd,
+                                              timeout=timeout,
+                                              label=f"task {tid}: {name}")
+            if not result.get("ok"):
+                detail = (result.get("error") or result.get("stderr")
+                          or result.get("stdout") or "команда завершилась с ошибкой")
+                raise PipelineError(f"{name}: {str(detail)[-1200:]}")
+            done_pct = 10 + int(85 * i / total)
+            db.update_task(tid, progress=done_pct)
+            db.add_event(tid, "stage", f"{name}: готово")
+            console_log.log("stage", f"Задача {tid}: {name} · {done_pct}%",
+                            task_id=tid)
+        result_file = plan.get("result_file")
+        if result_file:
+            result_file = str(result_file)
+        db.update_task(tid, status="done", stage="done", progress=100,
+                       result_file=result_file, finished_at=db.now(), error=None)
+        db.add_event(tid, "done", "task finished")
+        console_log.log("job", f"Конвейер: задача {tid} завершена", task_id=tid)
+
     def _process(self, task: dict[str, Any]) -> None:
         tid = int(task["id"])
         self.current_id = tid
@@ -328,6 +366,10 @@ class PipelineManager:
                 self._run_passport(tid, task, plan)
                 return
 
+            if isinstance(plan, dict) and plan.get("script_stages"):
+                self._run_script(tid, task, plan)
+                return
+
             if not self._stage(tid, "generation", 40):
                 return
             cfg = load_config()
@@ -339,7 +381,18 @@ class PipelineManager:
             if comfy_image:
                 task.setdefault("source_json", {})["comfy_image"] = comfy_image
             result = runner.run(task, work)
-            db.update_task(tid, result_file=str(result))
+            try:
+                import media_kind
+                kind = media_kind.detect_media_kind(
+                    task_name=str(task.get("task_name") or ""),
+                    task_type=str(task.get("task_type") or ""),
+                    prompt=str(task.get("prompt") or ""),
+                    media_kind=task.get("media_kind"),
+                    source=task.get("source_json"), plan=task.get("plan_json"),
+                    result_file=str(result))
+                db.update_task(tid, result_file=str(result), media_kind=kind)
+            except Exception:
+                db.update_task(tid, result_file=str(result))
             if not self._stage(tid, "assembly", 70):
                 return
 

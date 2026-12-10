@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from config import DATA_DIR
+import media_kind
 
 DB_PATH = DATA_DIR / "robot.sqlite3"
 
@@ -70,6 +71,7 @@ def init() -> None:
                 shot TEXT,
                 task_name TEXT,
                 task_type TEXT,
+                media_kind TEXT,
                 bot TEXT,
                 status TEXT NOT NULL DEFAULT 'queued',
                 stage TEXT NOT NULL DEFAULT 'queued',
@@ -160,7 +162,7 @@ def init() -> None:
         cols = {r["name"] for r in c.execute("PRAGMA table_info(tasks)").fetchall()}
         for col, typ in (("render_dir", "TEXT"), ("plan_md", "TEXT"), ("plan_md_path", "TEXT"),
                          ("version_code", "TEXT"), ("synx_url", "TEXT"),
-                         ("priority", "INTEGER DEFAULT 0")):
+                         ("media_kind", "TEXT"), ("priority", "INTEGER DEFAULT 0")):
             if col not in cols:
                 c.execute(f"ALTER TABLE tasks ADD COLUMN {col} {typ}")
         pcols = {r["name"] for r in c.execute("PRAGMA table_info(publications)").fetchall()}
@@ -435,7 +437,7 @@ def create_task(data: dict[str, Any]) -> int:
     ts = now()
     keys = [
         "publication_id", "synx_task_id", "project_id", "entity_id", "shot",
-        "task_name", "task_type", "bot", "status", "stage", "progress",
+        "task_name", "task_type", "media_kind", "bot", "status", "stage", "progress",
         "tokens_in", "tokens_out", "elapsed_sec", "prompt", "negative",
         "plan_json", "plan_md", "plan_md_path", "workflow_json", "source_json",
         "work_dir", "render_dir", "result_file",
@@ -455,6 +457,28 @@ def create_task(data: dict[str, Any]) -> int:
     return execute(f"INSERT INTO tasks ({fields}) VALUES ({marks})", (*values, ts, ts))
 
 
+def _enrich_task(row: dict[str, Any]) -> dict[str, Any]:
+    """Add display fields used by the Tasks table and progress reports."""
+    src = row.get("source_json") if isinstance(row.get("source_json"), dict) else {}
+    plan = row.get("plan_json") if isinstance(row.get("plan_json"), dict) else {}
+    shot = str(row.get("shot") or "")
+    row["display_name"] = str(src.get("display_name") or plan.get("display_name")
+                              or shot)
+    row["entity_kind"] = str(src.get("entity_kind") or plan.get("entity_kind")
+                             or ("shot" if shot else ""))
+    row["media_kind"] = media_kind.detect_media_kind(
+        task_name=str(row.get("task_name") or ""),
+        task_type=str(row.get("task_type") or ""),
+        prompt=str(row.get("prompt") or ""),
+        media_kind=row.get("media_kind"),
+        source=src, plan=plan,
+        workflow_config=row.get("workflow_json") if isinstance(row.get("workflow_json"), dict) else None,
+        result_file=row.get("result_file"),
+    )
+    row["media_label"] = media_kind.kind_label(row["media_kind"])
+    return row
+
+
 def list_tasks(limit: int = 500) -> list[dict[str, Any]]:
     rows = all("SELECT * FROM tasks ORDER BY id DESC LIMIT ?", (limit,))
     for r in rows:
@@ -464,6 +488,7 @@ def list_tasks(limit: int = 500) -> list[dict[str, Any]]:
                     r[k] = json.loads(r[k])
                 except Exception:
                     pass
+        _enrich_task(r)
     return rows
 
 
@@ -477,7 +502,7 @@ def get_task(tid: int) -> dict[str, Any] | None:
                 r[k] = json.loads(r[k])
             except Exception:
                 pass
-    return r
+    return _enrich_task(r)
 
 
 def update_task(tid: int, **fields: Any) -> None:

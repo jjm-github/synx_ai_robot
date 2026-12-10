@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+APP_VERSION = "1.0.3"
+
 ROOT = Path(__file__).resolve().parent
 # Env overrides let a system-wide install keep mutable data in the user's
 # XDG directories while the program itself stays in a read-only package.

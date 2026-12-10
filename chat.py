@@ -20,6 +20,7 @@ import doc_flow
 import fs_tools
 import mcp_manager
 import mcp_runtime
+import media_kind
 import obsidian_export
 import passport_batch
 import pdf_cache
@@ -194,6 +195,20 @@ PDF на стандартных страницах, проверит его и �
 - ЛЮБАЯ производственная работа из чата (генерация, серия кадров, задачи на
   локации/объекты) идёт через конвейер: `queue_generation_tasks` создаёт
   видимые задачи, запускает очередь и возвращает ID. Не генерируй серии инлайн.
+- Долгие генерационные и сборочные работы (TTS/озвучка, WAN-видео, ffmpeg-сборка,
+  пакетные скрипты) ставь одной задачей через `queue_script_task` со списком
+  этапов `stages`. НЕ запускай их через `run_shell` в фоне: чат должен сообщить
+  ID задачи и вернуться, а прогресс и этапы видны в разделе «Задачи».
+  В `media_kind` указывай `audio` для звука и `video` для картинки, чтобы в
+  таблице задач было видно, что именно рендерится.
+- После каждого выполненного этапа пиши короткий отчёт в чат (что сделано,
+  ID задач/версий, ссылки) и переходи к следующему этапу. Не сваливай все
+  действия в один финальный ответ. В отчёте объясняй по-русски, что именно
+  сделала команда и к какому шоту/файлу она относится, а не просто «код 0».
+- В каждом вызове `run_shell` или `ffmpeg` передавай `purpose` — короткое
+  человеческое описание: «озвучка шота s002_0140», «сборка видео
+  s002_0140-0230», «проверка кадров conform». Это описание попадает в отчёт и
+  таблицу шагов.
 - После постановки обязательно сообщай: сколько задач создано, их ID, проект,
   сущности и где смотреть (раздел «Задачи», статус конвейера). Без вопросов.
 - «Просчитай все локации/шоты через конвейер» = `queue_generation_tasks`
@@ -371,9 +386,11 @@ IMAGE_TOOL = {
     "type": "function",
     "function": {
         "name": "generate_image",
-        "description": ("Generate an image in local ComfyUI. Use reference_paths for local images "
-                        "and preserve_aspect=true to keep the reference proportions. For a specific "
-                        "synx version prefer generate_from_synx_version."),
+        "description": ("Generate a single preview image in local ComfyUI. Use reference_paths "
+                        "for local images and preserve_aspect=true to keep the reference "
+                        "proportions. For a specific synx version prefer "
+                        "generate_from_synx_version. For series or production shots use "
+                        "queue_generation_tasks instead of generating inline."),
         "parameters": {
             "type": "object",
             "properties": {
@@ -402,8 +419,9 @@ VERSION_GEN_TOOL = {
     "function": {
         "name": "generate_from_synx_version",
         "description": ("Find an exact synx version by project/shot/version, download it, extract a frame "
-                        "(middle frame for video), and generate a new image from it in one call. "
-                        "Use this for requests like 'find p002_0130 v004 and generate a cubist image'. "
+                        "(middle frame for video), and generate a new preview image from it in one call. "
+                        "Use this for quick one-off requests like 'find p002_0130 v004 and generate a "
+                        "cubist image'. For series or production work use queue_generation_tasks. "
                         "Do NOT call synx_versions, synx_tasks or fs_list for this."),
         "parameters": {
             "type": "object",
@@ -968,6 +986,8 @@ FFMPEG_TOOL = {
             "type": "object",
             "properties": {
                 "binary": {"type": "string", "enum": ["ffmpeg", "ffprobe"], "default": "ffmpeg"},
+                "purpose": {"type": "string", "description": ("Short Russian description, e.g. "
+                            "'сборка видео s002_0140' or 'проверка кадров conform'")},
                 "args": {"type": "array", "items": {"type": "string"}},
                 "timeout_sec": {"type": "integer", "default": 600},
             },
@@ -1026,9 +1046,42 @@ TEXT_DOC_TOOLS = [
             "negative": {"type": "string"},
             "task_name": {"type": "string", "default": "chat_generation"},
             "task_type": {"type": "string", "default": "Art"},
+            "media_kind": {"type": "string", "enum": ["video", "audio"],
+                           "description": ("What the task renders: video (shot/conform) or "
+                                           "audio (voice/TTS/music/SFX).")},
             "bot": {"type": "string"},
             "start": {"type": "boolean", "default": True},
         }, "required": ["project", "entities"]},
+    }},
+    {"type": "function", "function": {
+        "name": "queue_script_task",
+        "description": ("Queue one visible task made of sequential shell stages. Use this "
+                        "for ANY long generation/processing job from chat — TTS/voice, "
+                        "WAN video, ffmpeg assembly, batch scripts — instead of run_shell. "
+                        "Each stage runs in the task's work folder; the Tasks tab shows "
+                        "stage and progress, and the chat only reports the task id."),
+        "parameters": {"type": "object", "properties": {
+            "project": {"type": "string"},
+            "entity": {"type": "string", "description": "Shot or asset name"},
+            "media_kind": {"type": "string", "enum": ["audio", "video"],
+                           "description": "Result type shown in the Tasks table"},
+            "task_name": {"type": "string", "default": "generation"},
+            "task_type": {"type": "string", "default": "Conform"},
+            "bot": {"type": "string"},
+            "title": {"type": "string", "description": "Short human-readable summary"},
+            "result_file": {"type": "string", "description": "Optional final file path"},
+            "stages": {"type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Stage name shown in Tasks"},
+                    "command": {"type": "string", "description": "Shell command"},
+                    "cwd": {"type": "string", "description": "Working directory (optional)"},
+                    "timeout": {"type": "integer", "default": 3600},
+                },
+                "required": ["name", "command"],
+            }},
+            "start": {"type": "boolean", "default": True},
+        }, "required": ["project", "entity", "stages"]},
     }},
     {"type": "function", "function": {
         "name": "export_obsidian_map",
@@ -1182,9 +1235,14 @@ COMFY_SERVER_TOOLS = [
         "description": ("Run a shell command on this machine (Linux bash or Windows cmd) and "
                         "return stdout/stderr. You DO have shell access; never claim otherwise. "
                         "Use for launching programs, xdg-open, git, ffmpeg, checking processes, "
-                        "and other local operations. Avoid destructive commands unless asked."),
+                        "and other local operations. Avoid destructive commands unless asked. "
+                        "Do NOT run long generation/batch jobs here: queue them with "
+                        "queue_script_task so progress is visible in the Tasks tab."),
         "parameters": {"type": "object", "properties": {
             "command": {"type": "string", "description": "Command line to execute"},
+            "purpose": {"type": "string", "description": ("Short Russian description of what this "
+                        "command does and which shot/file it belongs to, e.g. "
+                        "'озвучка шота s002_0140' or 'сборка видео s002_0140-0230'")},
             "cwd": {"type": "string", "description": "Working directory (optional)"},
             "timeout": {"type": "integer", "default": 120,
                         "description": "Timeout in seconds (max 600)"},
@@ -2538,6 +2596,12 @@ def _execute_tool(name: str, args: dict[str, Any], images: list[dict[str, Any]],
         command = str(args.get("command") or "").strip()
         if not command:
             return {"error": "empty command"}, [], None
+        if (re.search(r"(nohup|setsid|disown|&\s*$)", command)
+                and re.search(r"(comfy|tts|voice_shots|animate_|wan_batch|"
+                              r"build_video|_pipeline|stable_audio|musicgen)", command, re.I)):
+            return {"error": ("Не запускай длинную генерацию через run_shell в фоне. "
+                              "Создай видимую задачу через queue_script_task со списком "
+                              "этапов stages и укажи media_kind (audio/video).")}, [], None
         cwd = str(args.get("cwd") or "").strip() or None
         timeout = max(1, min(600, int(args.get("timeout") or 120)))
         cp = console_log.run_command(command, shell=True, cwd=cwd,
@@ -2826,7 +2890,24 @@ def _execute_tool(name: str, args: dict[str, Any], images: list[dict[str, Any]],
                 negative=args.get("negative") or "",
                 task_name=args.get("task_name") or "chat_generation",
                 task_type=args.get("task_type") or "Art",
+                media=args.get("media_kind") or None,
                 bot_login=args.get("bot"),
+                start=bool(args.get("start", True)))
+            return result, [], None
+        except Exception as exc:
+            return {"error": str(exc)}, [], None
+    if name == "queue_script_task":
+        try:
+            result = pipeline_queue.create_script_task(
+                args.get("project") or "", args.get("entity") or "",
+                list(args.get("stages") or []),
+                media=args.get("media_kind") or "video",
+                task_name=args.get("task_name") or "generation",
+                task_type=args.get("task_type") or "Conform",
+                bot_login=args.get("bot"),
+                title=args.get("title"),
+                result_file=args.get("result_file"),
+                session_id=session_id,
                 start=bool(args.get("start", True)))
             return result, [], None
         except Exception as exc:
@@ -3179,9 +3260,11 @@ def chat_export_markdown(session_id: str = "default") -> dict[str, Any]:
         if m.get("playlist_text"):
             lines += ["Плейлист:", "```text", str(m.get("playlist_text")), "```", ""]
         stages = [e.get("text") for e in (m.get("progress") or []) if e.get("type") == "stage"]
-        if stages:
+        reports = [e.get("text") for e in (m.get("progress") or []) if e.get("type") == "report"]
+        if stages or reports:
             lines += ["<details><summary>Этапы</summary>", ""]
             lines += [f"- {x}" for x in stages]
+            lines += [f"- **Отчёт:** {x}" for x in reports]
             lines += ["", "</details>", ""]
         usage = m.get("usage") or {}
         if usage.get("input") or usage.get("output"):
@@ -3190,6 +3273,381 @@ def chat_export_markdown(session_id: str = "default") -> dict[str, Any]:
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", title).strip("-")[:40] or "chat"
     return {"markdown": text, "filename": f"{safe}-{date.today().isoformat()}.md",
             "session_id": session_id, "messages": len(rows)}
+
+
+_TOOL_LABELS = {
+    "queue_generation_tasks": "Очередь генерации",
+    "queue_script_task": "Очередь задачи",
+    "generate_image": "Генерация изображения",
+    "generate_from_synx_version": "Генерация по версии",
+    "ffmpeg": "ffmpeg",
+    "make_text_pdf": "PDF",
+    "make_pdf_from_images": "PDF из кадров",
+    "publish_daily_pdf": "Daily PDF",
+    "publish_images_as_version": "Публикация PDF",
+    "publish_pdf_as_version": "Публикация PDF",
+    "publish_text_document": "Публикация документа",
+    "publish_shot_script": "Публикация раскадровки",
+    "create_shots_from_script": "Структура шотов",
+    "create_tasks_for_all_shots": "Задачи на шоты",
+    "start_passport_batch": "Паспорта локаций",
+    "repair_pdf_task": "Починка PDF",
+    "synx_create_entity": "Сущность synx",
+    "synx_create_task": "Задача synx",
+    "synx_assign_task": "Назначение бота",
+    "synx_link_assets": "Связи ассетов",
+    "synx_link_shot_assets": "Связи шотов",
+    "synx_update_entity": "Обновление сущности",
+    "synx_entity_comment": "Комментарий в чат сущности",
+    "synx_task_comment": "Комментарий в задачу",
+    "synx_delete_entity": "Удаление сущности",
+    "synx_set_task_status": "Статус задачи",
+    "synx_attach_files": "Вложения",
+    "synx_make_playlist": "Плейлист",
+    "export_obsidian_map": "Экспорт Obsidian",
+    "run_shell": "Команда",
+    "comfyui_start": "Запуск ComfyUI",
+    "comfyui_stop": "Остановка ComfyUI",
+    "comfyui_open": "ComfyUI в браузере",
+    "fs_write": "Запись файла",
+    "fs_delete": "Удаление файла",
+}
+
+# Tools whose completion deserves a short chat report. Read-only lookups are
+# intentionally excluded so the chat is not flooded with "посмотрел список".
+REPORT_TOOLS = set(_TOOL_LABELS)
+
+
+def _clip_text(value: Any, limit: int = 200) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    if len(text) <= limit:
+        return text
+    return text[:limit - 1].rstrip() + "…"
+
+
+def _task_ids(tasks: Any, limit: int = 12) -> str:
+    ids: list[str] = []
+    for item in tasks or []:
+        if not isinstance(item, dict):
+            continue
+        value = item.get("task_id") or item.get("id")
+        if value is not None:
+            ids.append(f"#{value}")
+    text = ", ".join(ids[:limit])
+    return text + (" …" if len(ids) > limit else "")
+
+
+def _pipeline_tail(result: dict[str, Any]) -> str:
+    status = result.get("pipeline") or {}
+    if status.get("running"):
+        return f"конвейер работает, в очереди {status.get('queue', 0)}"
+    return "конвейер запущен"
+
+
+_SHOT_RE = re.compile(r"(?<![A-Za-z0-9])([a-z]{1,4}\d{2,4}[a-z]?_\d{3,5})(?!\d)")
+_PROJECT_RE = re.compile(r"/projects/([A-Za-z0-9_.-]+)/")
+_SHELL_INTENTS: list[tuple[str, str]] = [
+    (r"\bvoice_shots\.py\b", "озвучка шотов"),
+    (r"\b(animate_|wan_batch|gen_shot)\w*\.py\b", "генерация видео"),
+    (r"\bbuild_video\.py\b|\bbuild_manifest\.py\b", "сборка видео"),
+    (r"\bpublish_\w+\.py\b", "публикация версий"),
+    (r"\b(block_s002|intro_s002)\.py\b", "сборка блока"),
+    (r"\bmk_voices\.py\b", "создание голосов"),
+    (r"\bparse_\w+\.py\b", "разбор сценария"),
+    (r"\bffprobe\b", "проверка медиа"),
+    (r"\bffmpeg\b", "обработка видео/аудио"),
+    (r"\bpytest\b", "запуск тестов"),
+    (r"\bgit\b", "git"),
+    (r"\b(ls|find|du|df|stat)\b", "проверка файлов"),
+    (r"\b(cp|rsync)\b", "копирование файлов"),
+    (r"\bmv\b", "перемещение файлов"),
+    (r"\brm\b", "удаление файлов"),
+    (r"\bmkdir\b", "создание папки"),
+    (r"\b(curl|wget)\b", "загрузка"),
+    (r"\becho\b", "проверка"),
+    (r"\bpython3?\b", "python-скрипт"),
+]
+
+
+def _shell_intent(command: str) -> str:
+    for pattern, intent in _SHELL_INTENTS:
+        if re.search(pattern, str(command or ""), re.I):
+            return intent
+    return "команда"
+
+
+def _shell_context(command: str, cwd: str | None) -> str:
+    text = f"{cwd or ''} {command or ''}"
+    shots: list[str] = []
+    for match in _SHOT_RE.finditer(text):
+        shot = match.group(1)
+        if shot not in shots:
+            shots.append(shot)
+    project_match = _PROJECT_RE.search(text)
+    project = project_match.group(1) if project_match else ""
+    if shots:
+        who = shots[0] if len(shots) == 1 else f"{len(shots)} шотов ({shots[0]}…)"
+        return f" для {project}/{who}" if project else f" для {who}"
+    if project:
+        return f" в проекте {project}"
+    if cwd:
+        parts = Path(cwd).parts
+        tail = ""
+        for marker in ("shots", "assets"):
+            if marker in parts:
+                idx = parts.index(marker)
+                tail = "/".join(parts[idx:idx + 3])
+                break
+        if not tail:
+            tail = "/".join(parts[-2:]) if len(parts) >= 2 else str(cwd)
+        return f" в `{tail}`"
+    return ""
+
+
+def _shell_command_short(command: str) -> str:
+    text = str(command or "").strip()
+    match = re.search(r"([\w./-]+\.(?:py|sh))\b", text)
+    if match:
+        return Path(match.group(1)).name
+    for tool in ("ffmpeg", "ffprobe"):
+        if re.search(rf"\b{tool}\b", text, re.I):
+            files = re.findall(r"[\w./-]+\.(?:mp4|mov|mkv|webm|wav|mp3|m4a|aac|png|jpe?g)", text, re.I)
+            if files:
+                return f"{tool} → {Path(files[-1]).name}"
+            return tool
+    first_line = text.splitlines()[0] if text else ""
+    first = first_line.split()[0] if first_line.split() else ""
+    if re.match(r"^(ls|find|du|df|stat|cat|head|tail|grep|rg|mkdir|cp|mv|rm|rsync)$", first):
+        paths = re.findall(r"(/[\w./-]+|~?/[\w./-]+)", first_line)
+        if paths:
+            return f"{first} {Path(paths[-1]).name}"
+        return first
+    if re.match(r"^python3?$", first):
+        return "python -c" if " -c " in f" {first_line} " else "python"
+    if re.match(r"^(git|curl|wget)$", first):
+        words = first_line.split()
+        return " ".join(words[:2]) if len(words) > 1 else first
+    if len(first) > 60:
+        first = first[:58].rstrip() + "…"
+    return first or "команда"
+
+
+def _shell_result(result: dict[str, Any], command: str = "") -> str:
+    if not result.get("ok"):
+        detail = (result.get("stderr") or result.get("error")
+                  or result.get("stdout") or "команда завершилась с ошибкой")
+        return "не удалось — " + _clip_text(detail, 160)
+    lines = [line.strip() for line in str(result.get("stdout") or "").splitlines()
+             if line.strip()]
+    intent = _shell_intent(command)
+    if intent == "проверка файлов" and lines:
+        return f"готово — найдено строк: {len(lines)}"
+    if intent in ("обработка видео/аудио", "проверка медиа"):
+        match = re.search(r"frame=\s*(\d+)", str(result.get("stdout") or ""))
+        if match:
+            return f"готово — кадров: {match.group(1)}"
+        match = re.search(r"Duration:\s*([\d:.]+)", str(result.get("stderr") or ""))
+        if match:
+            return f"готово — длительность: {match.group(1)}"
+    if lines:
+        last = lines[-1]
+        if len(last) <= 150 and last not in {"0", "1", "true", "false"}:
+            return "готово — " + _clip_text(last, 150)
+    return "готово"
+
+
+def _tool_stage(name: str, args: dict[str, Any]) -> str:
+    """Short human description of what the robot is about to do."""
+    if name == "run_shell":
+        command = str(args.get("command") or "")
+        purpose = _clip_text(args.get("purpose"), 110)
+        intent = _shell_intent(command)
+        context = _shell_context(command, args.get("cwd"))
+        cmd = _shell_command_short(command)
+        head = purpose or (f"{intent.capitalize()}{context}" if intent != "команда"
+                           else "Команда")
+        head = head[:1].upper() + head[1:]
+        return f"{head}: запускаю `{cmd}`"
+    if name == "ffmpeg":
+        binary = str(args.get("binary") or "ffmpeg").lower()
+        argv = " ".join(str(x) for x in (args.get("args") or []))
+        intent = "проверка медиа" if binary == "ffprobe" else "обработка видео/аудио"
+        context = _shell_context(argv, None)
+        purpose = _clip_text(args.get("purpose"), 110)
+        head = purpose or f"{intent.capitalize()}{context}"
+        head = head[:1].upper() + head[1:]
+        return f"{head}: запускаю `{_shell_command_short(binary + ' ' + argv)}`"
+    if name == "generate_image":
+        return "Генерирую изображение: " + _clip_text(args.get("prompt"), 80)
+    if name == "generate_from_synx_version":
+        return (f"Генерирую по версии {args.get('project') or '—'}/"
+                f"{args.get('shot') or '—'} {args.get('version') or ''}".strip())
+    if name == "queue_generation_tasks":
+        entities = args.get("entities") or []
+        return (f"Ставлю в очередь {len(entities)} сущностей "
+                f"({args.get('project') or '—'}): "
+                f"{_clip_text(', '.join(map(str, entities[:5])), 90)}")
+    if name == "queue_script_task":
+        return (f"Ставлю в очередь задачу {args.get('entity') or '—'}: "
+                f"{len(args.get('stages') or [])} этап(ов), "
+                f"{'звук' if args.get('media_kind') == 'audio' else 'видео'}")
+    if name == "synx_create_entity":
+        return (f"Создаю сущность {args.get('name') or '—'} "
+                f"({args.get('asset_type') or args.get('entity_kind') or 'asset'})")
+    if name == "synx_create_task":
+        return (f"Создаю задачу {args.get('task_name') or '—'} для "
+                f"{args.get('shot') or args.get('entity') or '—'}")
+    if name == "synx_link_shot_assets":
+        return f"Обновляю связи шотов в {args.get('project') or '—'}"
+    if name == "synx_link_assets":
+        return f"Обновляю связи ассетов: {args.get('entity') or '—'}"
+    if name == "make_text_pdf":
+        return f"Собираю PDF: {_clip_text(args.get('title') or args.get('path'), 80)}"
+    if name == "make_pdf_from_images":
+        return f"Собираю PDF из кадров: {_clip_text(args.get('path'), 80)}"
+    if name == "start_passport_batch":
+        return f"Ставлю паспорта локаций в очередь: {args.get('project') or '—'}"
+    if name == "create_shots_from_script":
+        return f"Создаю шоты по сценарию: {_clip_text(args.get('script_path'), 80)}"
+    if name == "create_tasks_for_all_shots":
+        return f"Создаю задачи на все шоты: {args.get('project') or '—'}"
+    if name == "fs_write":
+        return f"Записываю файл `{args.get('path') or '—'}`"
+    if name == "fs_delete":
+        return f"Удаляю файл `{args.get('path') or '—'}`"
+    if name == "synx_projects":
+        return "Смотрю проекты synx"
+    if name == "synx_shots":
+        return f"Смотрю шоты {args.get('project') or ''}".strip()
+    if name == "synx_entities":
+        return f"Смотрю сущности {args.get('project') or ''}".strip()
+    if name == "synx_tasks":
+        return f"Смотрю задачи {args.get('entity') or args.get('project') or ''}".strip()
+    if name == "synx_versions":
+        return f"Смотрю версии {args.get('shot') or args.get('entity') or ''}".strip()
+    if name == "synx_entity_comments":
+        return f"Читаю комментарии {args.get('entity') or '—'}"
+    if name == "fs_list":
+        return f"Смотрю файлы `{args.get('path') or '—'}`"
+    if name == "fs_read":
+        return f"Читаю файл `{args.get('path') or '—'}`"
+    if name == "web_search":
+        return f"Ищу в интернете: {_clip_text(args.get('query'), 80)}"
+    if name == "web_fetch":
+        return f"Читаю страницу {_clip_text(args.get('url'), 80)}"
+    if name == "comfyui_status":
+        return "Проверяю ComfyUI"
+    if name == "mcp_call":
+        return f"Вызываю MCP: {args.get('tool') or args.get('name') or '—'}"
+    return f"{_TOOL_LABELS.get(name, name)}: выполняю"
+
+
+def _tool_report(name: str, args: dict[str, Any], result: Any) -> str:
+    """Build one short human-readable report after a completed stage."""
+    label = _TOOL_LABELS.get(name, name)
+    if not isinstance(result, dict):
+        return f"{label}: готово."
+    if result.get("error"):
+        return f"{label}: ошибка — {_clip_text(result['error'], 260)}"
+    if name == "run_shell":
+        command = str(args.get("command") or "")
+        purpose = _clip_text(args.get("purpose"), 110)
+        intent = _shell_intent(command)
+        context = _shell_context(command, args.get("cwd"))
+        cmd = _shell_command_short(command)
+        head = purpose or (f"{intent.capitalize()}{context}" if intent != "команда"
+                           else "Команда")
+        head = head[:1].upper() + head[1:]
+        return f"{head}: {_shell_result(result, command)}. Команда: `{cmd}`."
+    if name == "ffmpeg":
+        binary = str(args.get("binary") or "ffmpeg").lower()
+        argv = " ".join(str(x) for x in (args.get("args") or []))
+        intent = "проверка медиа" if binary == "ffprobe" else "обработка видео/аудио"
+        context = _shell_context(argv, None)
+        purpose = _clip_text(args.get("purpose"), 110)
+        head = purpose or f"{intent.capitalize()}{context}"
+        head = head[:1].upper() + head[1:]
+        return (f"{head}: {_shell_result(result, binary + ' ' + argv)}. "
+                f"Команда: `{_shell_command_short(binary + ' ' + argv)}`.")
+    if name == "queue_generation_tasks":
+        tasks = result.get("tasks") or []
+        kind = next((t.get("media_kind") for t in tasks
+                     if isinstance(t, dict) and t.get("media_kind")), None)
+        what = f" ({media_kind.kind_label(kind)})" if kind else ""
+        ids = _task_ids(tasks)
+        return (f"Поставил в очередь {result.get('created', len(tasks))} задач{what} "
+                f"по проекту {args.get('project') or '—'}"
+                f"{(': ' + ids) if ids else ''}. {_pipeline_tail(result)}.")
+    if name == "queue_script_task":
+        kind = result.get("media_label") or media_kind.kind_label(result.get("media_kind"))
+        return (f"Поставил задачу #{result.get('task_id')} в очередь: "
+                f"{result.get('entity')} · {kind} · {result.get('stages', 0)} этап(ов). "
+                f"{_pipeline_tail(result)}.")
+    if name in ("create_shots_from_script", "create_structure"):
+        return (f"Структура шотов: {result.get('sequences', 0)} секвенций, "
+                f"{result.get('shots', 0)} шотов, {result.get('tasks_created', 0)} задач, "
+                f"обновлено {result.get('updated', 0)}.")
+    if name == "create_tasks_for_all_shots":
+        return (f"Задачи на шоты: создано {result.get('created', 0)} из "
+                f"{result.get('shots', 0)}, назначено ботов {result.get('assigned', 0)}.")
+    if name == "start_passport_batch":
+        return (f"Паспорта локаций в очереди: {result.get('queued', 0)} задач "
+                f"({result.get('task_ids') or '—'}).")
+    if name == "generate_image":
+        images = result.get("images") or []
+        prompt = _clip_text(args.get("prompt"), 90)
+        return (f"Изображение готово: {prompt}." if images
+                else f"Генерация изображения не дала файлов: {prompt}.")
+    if name == "generate_from_synx_version":
+        return (f"Готов кадр по версии {result.get('project')}/{result.get('shot')} "
+                f"{result.get('version')} ({result.get('media_kind') or '—'}).")
+    if name in ("make_text_pdf", "make_pdf_from_images", "publish_daily_pdf",
+                "publish_images_as_version", "publish_pdf_as_version",
+                "publish_text_document", "publish_shot_script"):
+        parts: list[str] = []
+        if result.get("pages"):
+            parts.append(f"{result['pages']} стр.")
+        if result.get("version_code"):
+            parts.append(f"версия {result['version_code']}")
+        if result.get("pdf"):
+            parts.append(f"`{result['pdf']}`")
+        body = ", ".join(parts) if parts else "готово"
+        target = args.get("title") or args.get("path") or ""
+        if target and name == "make_text_pdf":
+            body = f"{_clip_text(target, 70)} — {body}"
+        return f"{label}: {body.rstrip('.')}."
+    if name == "synx_create_entity":
+        entity = result.get("entity") or {}
+        action = "уже существует" if result.get("exists") else "создана"
+        return f"Сущность {entity.get('name') or entity.get('display_name') or '—'} {action}."
+    if name == "synx_create_task":
+        task = result.get("task") if isinstance(result.get("task"), dict) else result
+        return (f"Задача {args.get('task_name') or task.get('task_name') or '—'} "
+                f"создана для {args.get('shot') or args.get('entity') or '—'} "
+                f"(id {task.get('id') or task.get('task_id') or '—'}).")
+    if name == "synx_assign_task":
+        return (f"Бот {args.get('bot') or '—'} назначен на задачу "
+                f"{args.get('task_id') or '—'}.")
+    if name == "synx_link_shot_assets":
+        return (f"Связи шотов обновлены в {args.get('project') or '—'}: "
+                f"{result.get('updated', result.get('count', result.get('linked', '—')))}.")
+    if name == "synx_link_assets":
+        return f"Связи ассета {args.get('entity') or '—'} обновлены."
+    if name == "synx_update_entity":
+        return f"Сущность {args.get('name') or args.get('entity') or '—'} обновлена."
+    if name == "synx_entity_comment":
+        return f"Комментарий добавлен в чат сущности {args.get('entity') or '—'}."
+    if name == "synx_task_comment":
+        return f"Комментарий добавлен в задачу {args.get('task_id') or '—'}."
+    if name == "synx_delete_entity":
+        return f"Сущность {args.get('name') or args.get('entity') or '—'} удалена."
+    if name == "fs_write":
+        return f"Записал файл `{result.get('path') or args.get('path') or '—'}`."
+    if name == "fs_delete":
+        return f"Удалил файл `{args.get('path') or '—'}`."
+    if name == "comfyui_start":
+        return f"ComfyUI: {result.get('message') or ('запущен' if result.get('running') else 'готов')}."
+    return f"{label}: готово."
 
 
 def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = None,
@@ -3301,6 +3759,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
                            f"- Ссылка: {result.get('url')}")
         except Exception as exc:
             content = f"Не удалось создать сущность: {exc}"
+        if 'result' in locals() and isinstance(result, dict):
+            emit({"type": "report", "text": _tool_report("synx_create_entity", {}, result)})
         emit({"type": "stage", "text": "Готово"})
         db.add_chat_message(session_id, "assistant", content, generated=[],
                             usage=usage, playlist_text=None, progress=stages)
@@ -3338,6 +3798,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
             content = "\n".join(lines)
         except Exception as exc:
             content = f"Не удалось создать структуру шотов: {exc}"
+        if 'result' in locals() and isinstance(result, dict):
+            emit({"type": "report", "text": _tool_report("create_shots_from_script", {}, result)})
         emit({"type": "stage", "text": "Готово"})
         db.add_chat_message(session_id, "assistant", content, generated=[],
                             usage=usage, playlist_text=None, progress=stages)
@@ -3363,6 +3825,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
             content = "\n".join(lines)
         except Exception as exc:
             content = f"Не удалось создать задачи: {exc}"
+        if 'result' in locals() and isinstance(result, dict):
+            emit({"type": "report", "text": _tool_report("create_tasks_for_all_shots", {}, result)})
         emit({"type": "stage", "text": "Готово"})
         db.add_chat_message(session_id, "assistant", content, generated=[],
                             usage=usage, playlist_text=None, progress=stages)
@@ -3395,6 +3859,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
                     "Прогресс виден в разделе «Задачи» и в статусе конвейера.")
         except Exception as exc:
             content = f"Не удалось запустить батч паспортов: {exc}"
+        if 'status' in locals() and isinstance(status, dict):
+            emit({"type": "report", "text": _tool_report("start_passport_batch", {}, status)})
         emit({"type": "stage", "text": "Готово"})
         db.add_chat_message(session_id, "assistant", content, generated=[],
                             usage=usage, playlist_text=None, progress=stages)
@@ -3441,6 +3907,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
             )
         except Exception as exc:
             content = f"Не удалось пересобрать PDF по базовой версии: {exc}"
+        if 'result' in locals() and isinstance(result, dict):
+            emit({"type": "report", "text": _tool_report("publish_daily_pdf", {}, result)})
         emit({"type": "stage", "text": "Готово"})
         db.add_chat_message(session_id, "assistant", content, generated=[],
                             usage=usage, playlist_text=None, progress=stages)
@@ -3483,6 +3951,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
                 )
         except Exception as exc:
             content = f"Не удалось собрать PDF и опубликовать версию: {exc}"
+        if 'result' in locals() and isinstance(result, dict):
+            emit({"type": "report", "text": _tool_report("publish_images_as_version", {}, result)})
         emit({"type": "stage", "text": "Готово"})
         db.add_chat_message(session_id, "assistant", content, generated=[],
                             usage=usage, playlist_text=None, progress=stages)
@@ -3647,6 +4117,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
             )
         except Exception as exc:
             content = f"Не удалось найти версию или сгенерировать изображение: {exc}"
+        if 'info' in locals() and isinstance(info, dict):
+            emit({"type": "report", "text": _tool_report("generate_from_synx_version", {}, info)})
         emit({"type": "stage", "text": "Готово"})
         db.add_chat_message(session_id, "assistant", content, generated=generated,
                             usage=usage, playlist_text=None, progress=stages)
@@ -3671,7 +4143,7 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
                 content = (msg.get("content") or "").strip()
                 break
             tool_used = True
-            emit({"type": "stage", "text": "Вызываю инструмент..."})
+            emit({"type": "stage", "text": "Перехожу к следующему действию..."})
             history.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
             for call in calls:
                 fn = (call.get("function") or {})
@@ -3689,7 +4161,7 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
                                          "и не повторяй его; переходи к следующему шагу."}
                 else:
                     try:
-                        emit({"type": "stage", "text": f"Инструмент: {name}"})
+                        emit({"type": "stage", "text": _tool_stage(name, args)})
                         console_log.log("tool", f"{name}: {json.dumps(args, ensure_ascii=False)[:600]}",
                                         job_id=(job or {}).get("id"), session_id=session_id,
                                         tool=name)
@@ -3717,6 +4189,8 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
                                         session_id=session_id, tool=name)
                 history.append({"role": "tool", "tool_call_id": call.get("id") or name,
                                 "content": json.dumps(result, ensure_ascii=False)[:12000]})
+                if repeats <= 1 and name in REPORT_TOOLS:
+                    emit({"type": "report", "text": _tool_report(name, args, result)})
         if not content:
             # The tool loop is over: answer from what was already collected
             # instead of dropping the request with a loop-limit message.
