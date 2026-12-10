@@ -37,7 +37,7 @@ tar -C "$ROOT" \
   --exclude=.git --exclude=.venv --exclude=__pycache__ --exclude='*.pyc' \
   --exclude=data --exclude=tmp --exclude=build --exclude=dist \
   --exclude=config.json --exclude=bots.json --exclude=mcp_servers.json \
-  --exclude=.pytest_cache \
+  --exclude=.pytest_cache --exclude='*.bak*' \
   -cf - . | tar -C "$PKGROOT/opt/iirobot" -xf -
 chmod +x "$PKGROOT/opt/iirobot/run.sh" "$PKGROOT/opt/iirobot/install.sh" 2>/dev/null || true
 
