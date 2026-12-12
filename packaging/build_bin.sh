@@ -43,6 +43,8 @@ log "Сборка PyInstaller ($MODE): $APP"
   --specpath "$WORK" \
   --add-data "$ROOT/static:static" \
   --add-data "$ROOT/prompts:prompts" \
+  --add-data "$ROOT/monitor_web:monitor_web" \
+  --hidden-import monitor \
   --collect-all sherpa_onnx \
   --collect-all reportlab \
   --hidden-import webview.platforms.gtk \

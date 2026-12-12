@@ -10,9 +10,55 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable
 
+import contextvars
+import socket
+
 import requests
 
+# muzzy часто не имеет рабочего IPv6, а getaddrinfo отдаёт AAAA первым:
+# HTTPS-запросы к Cloudflare (bbm.synks.ru) висят до таймаута. Пробуем
+# IPv4 первым, IPv6 оставляем как резерв.
+_getaddrinfo = socket.getaddrinfo
+
+
+def _getaddrinfo_ipv4_first(*args, **kwargs):
+    infos = _getaddrinfo(*args, **kwargs)
+    return sorted(infos,
+                  key=lambda info: 0 if info[0] == socket.AF_INET else 1)
+
+
+socket.getaddrinfo = _getaddrinfo_ipv4_first
+
 requests.packages.urllib3.disable_warnings()
+
+# Токен диалога бота (X-Bot-Dialog). Ставится на время одного turn'а в
+# потоке чата; все HTTP-вызовы synx из инструментов автоматически получают
+# заголовок и выполняются движком от имени пользователя, который написал боту.
+_DELEGATION: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "synx_delegation", default=None)
+
+
+def set_delegation(token: str | None) -> contextvars.Token:
+    return _DELEGATION.set(token or None)
+
+
+def reset_delegation(token: contextvars.Token) -> None:
+    try:
+        _DELEGATION.reset(token)
+    except Exception:
+        pass
+
+
+class _DelegatingSession(requests.Session):
+    """requests.Session, который добавляет X-Bot-Dialog, если он активен."""
+
+    def request(self, method, url, **kwargs):  # type: ignore[override]
+        token = _DELEGATION.get()
+        if token:
+            headers = dict(kwargs.get("headers") or {})
+            headers.setdefault("X-Bot-Dialog", token)
+            kwargs["headers"] = headers
+        return super().request(method, url, **kwargs)
 
 BOT_LIKE_AUTHORS = {"p.robot", "review-service", "client-review"}
 ROBOT_LOGINS = {"p.robot", "prod.robot", "prod_robot", "prod robot"}
@@ -62,9 +108,20 @@ class SynxError(RuntimeError):
 class SynxClient:
     def __init__(self, base_url: str, login: str | None = None, password: str | None = None):
         self.base = base_url.rstrip("/")
-        self.s = requests.Session()
+        self.s = _DelegatingSession()
         self.s.verify = False
         self.s.headers.update({"Accept": "application/json"})
+        # Bearer-токен (api_tokens) приоритетнее пароля: он не истекает через
+        # 12 часов и не зависит от cookie-сессии. В конфиге воркера — свой.
+        self.token = ""
+        try:
+            from config import load_config
+            self.token = str((load_config().get("synx") or {}).get("token") or "")
+        except Exception:
+            self.token = ""
+        if self.token:
+            self.s.headers["Authorization"] = f"Bearer {self.token}"
+            return
         if login and password:
             self.login(login, password)
 
@@ -334,9 +391,11 @@ class SynxClient:
 
     # --- scan ---------------------------------------------------------------
     def _worker_session(self) -> requests.Session:
-        s = requests.Session()
+        s = _DelegatingSession()
         s.verify = False
         s.headers.update({"Accept": "application/json"})
+        if self.token:
+            s.headers["Authorization"] = f"Bearer {self.token}"
         s.cookies.update(self.s.cookies.get_dict())
         return s
 

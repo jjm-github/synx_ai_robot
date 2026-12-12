@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iiRobot Monitor</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">iiRobot <b>Monitor</b></div>
+  <div id="totals" class="chips"></div>
+  <div class="spacer"></div>
+  <div id="updated" class="muted"></div>
+</header>
+
+<nav class="tabs">
+  <button data-tab="activity" class="active">Активность</button>
+  <button data-tab="settings">Настройки</button>
+</nav>
+
+<main>
+  <section id="tab-activity">
+    <div class="block">
+      <h2>Воркеры</h2>
+      <table class="grid" id="workers">
+        <thead>
+          <tr>
+            <th></th><th>Инстанс</th><th>Бот</th><th>Порт</th>
+            <th class="num">Pending</th><th class="num">Сессий</th>
+            <th class="num">Токены сегодня</th><th class="num">Токены всего</th>
+            <th>Последняя активность</th><th>Модель</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="block">
+      <h2>Пользователи <span id="filter" class="filter" hidden></span></h2>
+      <table class="grid" id="users">
+        <thead>
+          <tr>
+            <th>Пользователь</th><th>Инстанс</th><th class="num">Сессий</th>
+            <th class="num">Сообщений</th><th class="num">Токены сегодня</th>
+            <th class="num">Всего</th><th>Последняя активность</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="block">
+      <h2>Сессии</h2>
+      <table class="grid" id="sessions">
+        <thead>
+          <tr>
+            <th>Последняя</th><th>Пользователь</th><th>Инстанс</th>
+            <th class="num">Сообщений</th><th class="num">Токены сегодня</th>
+            <th class="num">Всего</th><th>Последнее сообщение</th><th></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="block">
+      <h2>Токены по дням</h2>
+      <table class="grid compact" id="daily">
+        <thead><tr><th>День</th><th class="num">Вход</th><th class="num">Выход</th><th class="num">Всего</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="tab-settings" hidden>
+    <p class="muted">
+      Провайдер и модель задаются для каждого воркера отдельно (его
+      <code>data-bots/&lt;инстанс&gt;/config.json</code>). Ключ не показывается;
+      пустое поле — оставить текущий. После сохранения можно сразу перезапустить
+      воркер.
+    </p>
+    <div id="settings" class="cards"></div>
+  </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

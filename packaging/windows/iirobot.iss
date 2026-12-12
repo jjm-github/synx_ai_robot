@@ -6,7 +6,7 @@
 ; bundled Python installer) and then calls ISCC.exe with this file.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.1.0"
 #endif
 
 [Setup]
@@ -46,6 +46,7 @@ Source: "..\..\build\windows\app\*"; DestDir: "{app}"; Flags: ignoreversion recu
 
 [Icons]
 Name: "{autoprograms}\iiRobot"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\main.py"""; WorkingDir: "{app}"; IconFilename: "{app}\static\app_icon.ico"
+Name: "{autoprograms}\iiRobot Monitor"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\monitor.py"""; WorkingDir: "{app}"; IconFilename: "{app}\static\app_icon.ico"
 Name: "{autodesktop}\iiRobot"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\main.py"""; WorkingDir: "{app}"; IconFilename: "{app}\static\app_icon.ico"; Tasks: desktopicon
 
 [Run]

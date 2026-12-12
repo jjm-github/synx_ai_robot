@@ -11,6 +11,7 @@ from PIL import Image
 
 import db
 from config import DATA_DIR, ROOT, load_config
+import links
 from synx import SynxClient
 
 
@@ -487,8 +488,13 @@ def create_task(project: str, shot: str, task_name: str, task_type: str,
                 assigned = assignee
         except Exception:
             pass
+    alias = str(p.get("alias") or project)
+    kind = str(e.get("entity_kind") or "asset")
+    task_url = (f"{c.base.rstrip('/')}/p/{alias}/e/{kind}/{e.get('name')}"
+                f"/t/{task.get('task_type')}/{task.get('task_name')}")
     return {"ok": True, "task": task, "entity": e, "assigned": assigned,
-            "url": _entity_url(c.base, p.get("alias"), e)}
+            "url": links.entity_url(c.base, alias, kind, e.get("name") or shot),
+            "task_url": task_url}
 
 
 def entities(project: str, entity_kind: str | None = None,
@@ -534,10 +540,85 @@ def assign_task(task_id: str, bot_login: str) -> dict[str, Any]:
             "user_id": user["id"]}
 
 
+def _parse_dt(value: Any) -> datetime | None:
+    from datetime import timezone
+    try:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except Exception:
+        return None
+
+
+def new_comments(project: str, since_hours: int = 24, limit: int = 100,
+                 mentions_only: bool = False) -> dict[str, Any]:
+    """Свежие комментарии проекта из потока событий synx (+ ссылки).
+
+    Читает /api/events (дешевле полного скана сущностей), фильтрует по
+    проекту и периоду, отдаёт полный текст для цитирования.
+    """
+    from datetime import timezone
+    c = client()
+    p = _project(c, project)
+    alias = str(p.get("alias") or project)
+    hours = max(1, min(int(since_hours or 24), 24 * 30))
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    events = c.scan_events(limit=1000, only_mentions=mentions_only)
+    items: list[dict[str, Any]] = []
+    for e in events:
+        if str(e.get("project_alias") or "") != alias:
+            continue
+        created = _parse_dt(e.get("created_at"))
+        if created and created < cutoff:
+            continue
+        name = str(e.get("shot") or "")
+        kind = "shot" if re.match(r"^[A-Za-z]{1,4}\d{2,4}[A-Za-z]?_\d{3,5}$", name) else "asset"
+        thread_kind = str(e.get("thread_kind") or "entity")
+        target = e.get("version_id") or e.get("task_id") or e.get("entity_id")
+        vcode = None
+        if e.get("version_number") is not None:
+            try:
+                vcode = f"v{int(e['version_number']):03d}"
+            except Exception:
+                vcode = None
+        url = links.comment_url(c.base, alias, kind, name,
+                                str(e.get("comment_id") or ""), thread_kind,
+                                str(target) if target else None, version_code=vcode)
+        body = str(e.get("body") or "")
+        items.append({
+            "id": e.get("comment_id"),
+            "project": alias,
+            "shot": name,
+            "entity_kind": kind,
+            "thread_kind": thread_kind,
+            "version": e.get("version_number"),
+            "author": e.get("author"),
+            "created_at": e.get("created_at"),
+            "is_mention": bool(e.get("is_mention")),
+            "body": body,
+            "body_short": body.replace("\n", " ")[:240],
+            "url": url,
+        })
+    items.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    return {"project": alias, "since_hours": hours,
+            "count": len(items), "comments": items[:max(1, min(int(limit), 500))]}
+
+
 def entity_comments(project: str, name: str) -> dict[str, Any]:
     c = client()
+    p = _project(c, project)
     e = find_entity(project, name)
     comments = c.entity_comments(e["id"])
+    alias = str(p.get("alias") or project)
+    kind = str(e.get("entity_kind") or "shot")
+    for cm in comments or []:
+        if isinstance(cm, dict) and cm.get("id"):
+            cm["url"] = links.comment_url(c.base, alias, kind, e.get("name") or name,
+                                          str(cm["id"]), "entity", str(e.get("id")))
     return {"ok": True, "entity": e.get("name"), "comments": comments}
 
 

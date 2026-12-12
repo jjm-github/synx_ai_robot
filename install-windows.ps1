@@ -450,8 +450,10 @@ if (-not $NoShortcuts) {
     New-Item -ItemType Directory -Path $startMenu -Force | Out-Null
     $target = if (Test-Path $vpw) { $vpw } else { $vpy }
     $args = '"' + (Join-Path $AppDir "main.py") + '"'
+    $margs = '"' + (Join-Path $AppDir "monitor.py") + '"'
     Create-Shortcut (Join-Path $desktop "iiRobot.lnk") $target $args $AppDir $icon
     Create-Shortcut (Join-Path $startMenu "iiRobot.lnk") $target $args $AppDir $icon
+    Create-Shortcut (Join-Path $startMenu "iiRobot Monitor.lnk") $target $margs $AppDir $icon
     Ok "Shortcuts created"
 }
 

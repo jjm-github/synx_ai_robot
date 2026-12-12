@@ -15,7 +15,7 @@ import requests
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, UploadFile, File
+from fastapi import FastAPI, HTTPException, Query, Request, UploadFile, File
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -82,10 +82,19 @@ class ChatContextBody(BaseModel):
     markdown: str = ""
 
 
+class BridgeToolBody(BaseModel):
+    name: str
+    args: dict[str, Any] = {}
+    images: list[dict[str, Any]] = []
+    session_id: str = "default"
+
+
 class ChatSendBody(BaseModel):
     session_id: str = "default"
     text: str = ""
     images: list[dict[str, Any]] = []
+    # {"token": "...", "dialog_id": "..."} — бот действует от имени пользователя
+    delegation: dict[str, Any] | None = None
 
 
 class VoiceToggleBody(BaseModel):
@@ -380,6 +389,12 @@ def chat_panels_set(body: ChatPanelsBody):
 def _startup():
     global _scanner_thread, _event_thread
     console_log.log("job", "iiRobot запущен")
+    # Воркер бота не сканирует проекты: он отвечает по запросу, а новые
+    # комментарии берёт из /api/events. Флаг ставит bot_worker.py для
+    # своего движка, чтобы не дублировать работу локального окна.
+    if (os.environ.get("IIROBOT_NO_SCAN") or "").strip().lower() in ("1", "true", "yes"):
+        console_log.log("job", "сканер synx отключён (IIROBOT_NO_SCAN)")
+        return
     if _scanner_thread is None or not _scanner_thread.is_alive():
         _scanner_thread = threading.Thread(target=_scanner_loop, name="synx-scanner", daemon=True)
         _scanner_thread.start()
@@ -748,7 +763,8 @@ def chat_send(body: ChatSendBody):
     if not (body.text or "").strip() and not body.images:
         raise HTTPException(400, "empty message")
     try:
-        jid = start_chat_job(body.session_id or "default", body.text or "", body.images)
+        jid = start_chat_job(body.session_id or "default", body.text or "", body.images,
+                             delegation=body.delegation)
         return {"ok": True, "job_id": jid}
     except Exception as exc:
         raise HTTPException(400, str(exc))
@@ -810,6 +826,24 @@ async def chat_upload(file: UploadFile = File(...)):
     return {"ok": True, "name": original, "stored": stored,
             "path": str(dst), "url": f"/api/chat/file/uploads/{stored}",
             "mime": mime, "size": len(raw), "kind": kind}
+
+
+@app.post("/api/_bridge/tool", include_in_schema=False)
+def bridge_tool(body: BridgeToolBody, request: Request):
+    """Внутренний мост: Rust-шлюз выполняет инструмент, пока он живёт в Python.
+
+    Заголовок проверяем, чтобы случайная веб-страница не могла дёрнуть
+    инструменты робота через localhost.
+    """
+    if request.headers.get("x-iirobot-bridge") != "1":
+        raise HTTPException(403, "bridge is internal")
+    from chat import _execute_tool
+    try:
+        result, generated, playlist = _execute_tool(body.name, body.args, body.images,
+                                                    session_id=body.session_id)
+    except Exception as exc:
+        raise HTTPException(400, str(exc))
+    return {"result": result, "generated": generated, "playlist": playlist}
 
 
 @app.post("/api/chat/clear")

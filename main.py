@@ -12,6 +12,7 @@ import os
 import platform
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -213,21 +214,60 @@ def free_port(start: int = 8765) -> int:
     raise RuntimeError("no free localhost port")
 
 
-def wait_server(url: str, timeout: float = 15.0) -> bool:
+def _rust_gateway_exe() -> Path | None:
+    """Rust-фасад, если он собран (`rust/target/{release,debug}/iirobot-gateway`)."""
+    base = Path(__file__).resolve().parent
+    names = ("iirobot-gateway.exe", "iirobot-gateway")
+    # 1) упакованный бинарник (deb / установщик / бандл)
+    for name in names:
+        exe = base / "rust" / "bin" / name
+        if exe.is_file():
+            return exe
+    # 2) локальная сборка cargo
+    for profile in ("release", "debug"):
+        for name in names:
+            exe = base / "rust" / "target" / profile / name
+            if exe.is_file():
+                return exe
+    return None
+
+
+def start_rust_gateway(exe: Path, port: int) -> subprocess.Popen:
+    """Запускает Rust-шлюз; Python-сервер он поднимет сам как сайдкар."""
+    env = {**os.environ, "IIROBOT_NO_GATEWAY": "1",
+           "IIROBOT_ROOT": str(Path(__file__).resolve().parent)}
+    if getattr(sys, "frozen", False):
+        # В замороженной сборке нет main.py/.venv: шлюз должен запускать
+        # этот же исполняемый файл с --server-only.
+        env["IIROBOT_SIDECAR_EXE"] = sys.executable
+    return subprocess.Popen(
+        [str(exe), "--port", str(port), "--parent-pid", str(os.getpid())],
+        cwd=str(Path(__file__).resolve().parent),
+        env=env,
+    )
+
+
+def wait_server(url: str, timeout: float = 15.0,
+                proc: subprocess.Popen | None = None) -> bool:
     end = time.time() + timeout
     while time.time() < end:
+        if proc is not None and proc.poll() is not None:
+            return False
         try:
             with urllib.request.urlopen(url + "/api/health", timeout=1) as r:
                 if r.status == 200:
                     return True
         except Exception:
-            time.sleep(0.2)
+            pass
+        time.sleep(0.2)
     return False
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--server-only", action="store_true", help="run FastAPI without opening a window")
+    ap.add_argument("--no-rust", action="store_true",
+                    help="run the all-Python server even if the Rust gateway is built")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--host", default="127.0.0.1")
     args = ap.parse_args()
@@ -237,10 +277,32 @@ def main() -> int:
     port = args.port or free_port()
     url = f"http://{args.host}:{port}"
 
-    config = uvicorn.Config(app, host=args.host, port=port, log_level="warning", access_log=False)
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, name="fastapi", daemon=True)
-    thread.start()
+    # Всегда, когда сборка доступна, публичный порт держит Rust-фасад
+    # (`rust/target/.../iirobot-gateway`). Он сам поднимает этот Python-сервер
+    # как сайдкар на внутреннем порту, поэтому здесь uvicorn не нужен.
+    # IIROBOT_NO_GATEWAY ставит сам Rust: так сайдкар не рекурсирует.
+    gateway = None
+    server = None
+    exe = None
+    if not args.server_only and not args.no_rust and not os.environ.get("IIROBOT_NO_GATEWAY"):
+        exe = _rust_gateway_exe()
+    if exe is not None:
+        print(f"iiRobot: запускаю Rust-шлюз {exe}")
+        gateway = start_rust_gateway(exe, port)
+        if not wait_server(url, timeout=120, proc=gateway):
+            code = gateway.poll()
+            gateway.terminate()
+            gateway.wait(timeout=10)
+            if code is not None:
+                raise SystemExit(f"Rust gateway exited with code {code}; see the log above")
+            raise SystemExit("Rust gateway did not start; see the log above")
+        print(f"iiRobot gateway: {url}")
+    else:
+        config = uvicorn.Config(app, host=args.host, port=port, log_level="warning",
+                                access_log=False)
+        server = uvicorn.Server(config)
+        thread = threading.Thread(target=server.run, name="fastapi", daemon=True)
+        thread.start()
 
     if args.server_only:
         wait_server(url)
@@ -249,29 +311,39 @@ def main() -> int:
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:
-            server.should_exit = True
+            if server is not None:
+                server.should_exit = True
         return 0
 
-    if not wait_server(url):
-        raise SystemExit("FastAPI did not start")
     try:
-        import webview  # pywebview
-    except Exception as exc:
-        raise SystemExit(
-            "pywebview is not installed. Install requirements.txt or run with --server-only.\n"
-            f"Original error: {exc}"
-        )
-    width = int(cfg.get("ui", {}).get("window_width", 1500))
-    height = int(cfg.get("ui", {}).get("window_height", 960))
-    webview.create_window(f"iiRobot {APP_VERSION}", url, width=width, height=height,
-                          min_size=(1100, 700), confirm_close=True,
-                          js_api=DesktopApi(url))
-    gui = "gtk" if platform.system() == "Linux" and importlib.util.find_spec("gi") else None
-    if gui:
-        webview.start(gui=gui, debug=False)
-    else:
-        webview.start(debug=False)
-    server.should_exit = True
+        if not wait_server(url):
+            raise SystemExit("FastAPI did not start")
+        try:
+            import webview  # pywebview
+        except Exception as exc:
+            raise SystemExit(
+                "pywebview is not installed. Install requirements.txt or run with --server-only.\n"
+                f"Original error: {exc}"
+            )
+        width = int(cfg.get("ui", {}).get("window_width", 1500))
+        height = int(cfg.get("ui", {}).get("window_height", 960))
+        webview.create_window(f"iiRobot {APP_VERSION}", url, width=width, height=height,
+                              min_size=(1100, 700), confirm_close=True,
+                              js_api=DesktopApi(url))
+        gui = "gtk" if platform.system() == "Linux" and importlib.util.find_spec("gi") else None
+        if gui:
+            webview.start(gui=gui, debug=False)
+        else:
+            webview.start(debug=False)
+    finally:
+        if server is not None:
+            server.should_exit = True
+        if gateway is not None:
+            gateway.terminate()
+            try:
+                gateway.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                gateway.kill()
     return 0
 
 

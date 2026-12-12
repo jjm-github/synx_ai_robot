@@ -1,0 +1,31 @@
+[package]
+name = "iirobot-gateway"
+version = "0.1.0"
+edition = "2024"
+description = "Rust gateway for the Synx AI Robot (incremental migration shell)"
+
+[dependencies]
+axum = { version = "0.8", features = ["http1", "json", "macros"] }
+tokio = { version = "1", features = ["full"] }
+tower = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+libc = "0.2"
+
+# GUI-стек в кэше (eframe/egui) понадобится позже для нативного окна.
+# Сейчас окно открывает pywebview, поэтому debug-инфо не нужна.
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+debug = 0

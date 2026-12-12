@@ -38,3 +38,37 @@ def task_version_url(cfg: dict[str, Any], task: dict[str, Any]) -> str | None:
         return None
     return version_url(cfg["synx"]["base_url"], alias, kind, name, code,
                        task.get("task_type"), task.get("task_name"))
+
+
+def entity_url(base_url: str, project_alias: str, kind: str, name: str) -> str:
+    """Красивая ссылка на карточку сущности (PRETTY_LINKS)."""
+    base = base_url.rstrip("/")
+    return f"{base}/p/{_q(project_alias)}/e/{_q(kind)}/{_q(name)}"
+
+
+def comment_url(base_url: str, project_alias: str, entity_kind: str,
+                entity_name: str, comment_id: str, thread_kind: str,
+                target_id: str | None = None, version_code: str | None = None,
+                task_type: str | None = None,
+                task_name: str | None = None) -> str:
+    """Ссылка на конкретный комментарий в чате проекта.
+
+    Формат совпадает с тем, что строит synx_engine для событий:
+    `?c=<comment>&ck=<kind>&ci=<target>` (+ `v=` для версии).
+    """
+    base = f"{base_url.rstrip('/')}/p/{_q(project_alias)}"
+    parts = [f"c={_q(comment_id)}", f"ck={_q(thread_kind)}"]
+    if target_id:
+        parts.append(f"ci={_q(target_id)}")
+    if thread_kind == "version" and version_code:
+        parts.append(f"v={_q(entity_kind)}-{_q(entity_name)}-{_q(version_code)}")
+    elif thread_kind == "task" and task_type and task_name:
+        parts.append(f"t={_q(entity_kind)}-{_q(entity_name)}-{_q(task_type)}-{_q(task_name)}")
+    return base + "?" + "&".join(parts)
+
+
+def task_url(base_url: str, project_alias: str, kind: str, name: str,
+             task_type: str, task_name: str) -> str:
+    base = base_url.rstrip("/")
+    return (f"{base}/p/{_q(project_alias)}/e/{_q(kind)}/{_q(name)}"
+            f"/t/{_q(task_type)}/{_q(task_name)}")

@@ -1,0 +1,26 @@
+[Unit]
+Description=Reverse SSH tunnel for iiRobot bot worker bbm (VPS 127.0.0.1:8771 -> muzzy 127.0.0.1:8771)
+Documentation=file:///home/jaroslav/Dev/synx_ai_robot/BOT_MODE.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Environment=AUTOSSH_GATETIME=0
+ExecStart=/usr/bin/autossh -M 0 -N -T \
+  -o BatchMode=yes \
+  -o IdentitiesOnly=yes \
+  -i /home/jaroslav/.ssh/id_ed25519 \
+  -o StrictHostKeyChecking=accept-new \
+  -o ServerAliveInterval=30 \
+  -o ServerAliveCountMax=3 \
+  -o ExitOnForwardFailure=yes \
+  -o TCPKeepAlive=yes \
+  -R 127.0.0.1:8771:127.0.0.1:8771 \
+  root@synks.ru
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

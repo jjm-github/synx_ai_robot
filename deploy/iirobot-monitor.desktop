@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=iiRobot Monitor
+Comment=Активность бот-воркеров synx и учёт токенов
+Exec=/home/jaroslav/Dev/synx_ai_robot/run_monitor.sh
+Path=/home/jaroslav/Dev/synx_ai_robot
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Development;Monitor;

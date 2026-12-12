@@ -32,10 +32,14 @@ mkdir -p "$PKGROOT/opt/iirobot" "$PKGROOT/DEBIAN" \
          "$PKGROOT/usr/bin" "$PKGROOT/usr/share/applications" \
          "$PKGROOT/usr/share/icons/hicolor/512x512/apps" "$DIST"
 
+# Rust-шлюз (если есть cargo); без него main.py работает на чистом Python.
+"$ROOT/packaging/build_rust.sh" || true
+
 log "Копирую приложение в $PKGROOT/opt/iirobot"
 tar -C "$ROOT" \
   --exclude=.git --exclude=.venv --exclude=__pycache__ --exclude='*.pyc' \
-  --exclude=data --exclude=tmp --exclude=build --exclude=dist \
+  --exclude=data --exclude=data-bots --exclude=tmp --exclude=build \
+  --exclude=dist --exclude=rust/target --exclude=node_modules \
   --exclude=config.json --exclude=bots.json --exclude=mcp_servers.json \
   --exclude=.pytest_cache --exclude='*.bak*' \
   -cf - . | tar -C "$PKGROOT/opt/iirobot" -xf -
@@ -72,6 +76,20 @@ exec "$APP/.venv/bin/python" "$APP/main.py" "$@"
 EOF
 chmod 755 "$PKGROOT/usr/bin/iirobot"
 
+cat > "$PKGROOT/usr/bin/iirobot-monitor" <<'EOF'
+#!/bin/sh
+# iiRobot Monitor: активность бот-воркеров и учёт токенов.
+APP=/opt/iirobot
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/iirobot"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/iirobot"
+export IIROBOT_DATA_DIR="$DATA"
+export IIROBOT_CONFIG="$CONF/config.json"
+export IIROBOT_BOTS="$CONF/bots.json"
+export IIROBOT_PROMPT="$CONF/system.md"
+exec "$APP/.venv/bin/python" "$APP/monitor.py" "$@"
+EOF
+chmod 755 "$PKGROOT/usr/bin/iirobot-monitor"
+
 cat > "$PKGROOT/usr/bin/iirobot-setup" <<'EOF'
 #!/bin/sh
 # Add voice models / local LLM models to an installed iiRobot.
@@ -92,7 +110,7 @@ chmod 755 "$PKGROOT/usr/bin/iirobot-setup"
 cat > "$PKGROOT/usr/share/applications/iirobot.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Version=1.0
+Version=1.1
 Name=iiRobot
 Comment=iiRobot — production assistant
 Exec=/usr/bin/iirobot
@@ -101,6 +119,19 @@ Terminal=false
 Categories=Graphics;Utility;
 StartupNotify=true
 StartupWMClass=Main.py
+EOF
+
+cat > "$PKGROOT/usr/share/applications/iirobot-monitor.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Version=1.1
+Name=iiRobot Monitor
+Comment=Bot workers activity and token usage
+Exec=/usr/bin/iirobot-monitor
+Icon=iirobot
+Terminal=false
+Categories=Development;Monitor;
+StartupNotify=true
 EOF
 
 cp "$ROOT/static/app_icon.png" "$PKGROOT/usr/share/icons/hicolor/512x512/apps/iirobot.png"

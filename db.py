@@ -149,6 +149,13 @@ def init() -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS bot_memory (
+                session_id TEXT PRIMARY KEY,
+                summary TEXT NOT NULL DEFAULT '',
+                up_to_id INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS project_views (
                 session_id TEXT NOT NULL DEFAULT 'default',
                 project_id TEXT NOT NULL,
@@ -618,8 +625,38 @@ def set_chat_context(session_id: str, markdown: str) -> None:
             (markdown or "", now(), session_id))
 
 
+def get_bot_memory(session_id: str = "default") -> dict[str, Any]:
+    """Долговременная сводка диалога бота с конкретным пользователем."""
+    return one("SELECT * FROM bot_memory WHERE session_id=?", (session_id,)) or {}
+
+
+def set_bot_memory(session_id: str, summary: str, up_to_id: int) -> None:
+    execute(
+        """INSERT INTO bot_memory (session_id, summary, up_to_id, updated_at)
+           VALUES (?,?,?,?)
+           ON CONFLICT(session_id) DO UPDATE SET
+             summary=excluded.summary, up_to_id=excluded.up_to_id,
+             updated_at=excluded.updated_at""",
+        (session_id, summary or "", int(up_to_id), now()),
+    )
+
+
+def messages_for_summary(session_id: str, up_to_id: int = 0,
+                         keep_recent: int = 16) -> list[dict[str, Any]]:
+    """Сообщения, которые ещё не попали в сводку, кроме последних N."""
+    rows = all(
+        """SELECT id, role, content FROM chat_messages
+            WHERE session_id=? AND id>? ORDER BY id ASC""",
+        (session_id, int(up_to_id)))
+    keep = max(0, int(keep_recent))
+    if len(rows) <= keep:
+        return []
+    return rows[:-keep] if keep else rows
+
+
 def clear_chat(session_id: str = "default") -> None:
     execute("DELETE FROM chat_messages WHERE session_id=?", (session_id,))
+    execute("DELETE FROM bot_memory WHERE session_id=?", (session_id,))
 
 
 def list_chat_sessions() -> list[dict[str, Any]]:

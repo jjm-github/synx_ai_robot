@@ -66,13 +66,39 @@ function Download-File([string]$Url, [string]$Dest) {
     Move-Item -Force $tmp $Dest
 }
 
+function Build-Rust {
+    # Rust-шлюз опционален: без него приложение работает на чистом Python.
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        Warn "cargo not found: Rust gateway will be skipped"
+        return
+    }
+    Log "Building Rust gateway"
+    Push-Location (Join-Path $Root "rust")
+    try {
+        & cargo build --release
+        if ($LASTEXITCODE -ne 0) { Warn "cargo build failed: Rust gateway skipped"; return }
+    } catch {
+        Warn "cargo build failed: $_"
+        return
+    } finally {
+        Pop-Location
+    }
+    $bin = Join-Path $Root "rust\target\release\iirobot-gateway.exe"
+    if (Test-Path $bin) {
+        $dest = Join-Path $Root "rust\bin"
+        New-Item -ItemType Directory -Path $dest -Force | Out-Null
+        Copy-Item $bin (Join-Path $dest "iirobot-gateway.exe") -Force
+        Ok "Rust gateway: $([math]::Round((Get-Item $bin).Length / 1MB, 1)) MB"
+    }
+}
+
 function Copy-App {
     if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
     New-Item -ItemType Directory -Path $Stage -Force | Out-Null
     Log "Copying application to $Stage"
     $rcArgs = @(
         $Root, $Stage, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NP",
-        "/XD", ".git", ".venv", "__pycache__", "data", "build", "dist", "tmp",
+        "/XD", ".git", ".venv", "__pycache__", "data", "data-bots", "build", "dist", "tmp", "node_modules", "target",
         "/XF", "config.json", "bots.json", "mcp_servers.json", "*.pyc"
     )
     & robocopy @rcArgs | Out-Null
@@ -170,6 +196,7 @@ function Find-Iscc {
     return $null
 }
 
+Build-Rust
 Copy-App
 $python = Find-Python312
 if (-not $python) { Fail "Python 3.12 x64 is required to build Windows wheels. Install it from python.org." }

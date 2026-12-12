@@ -1,0 +1,20 @@
+[Unit]
+Description=iiRobot synx bot worker (%i)
+Documentation=file:///home/jaroslav/Dev/synx_ai_robot/BOT_MODE.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/home/jaroslav/Dev/synx_ai_robot
+Environment=PYTHONUNBUFFERED=1
+Environment=IIROBOT_DATA_DIR=/home/jaroslav/Dev/synx_ai_robot/data-bots/%i
+Environment=IIROBOT_CONFIG=/home/jaroslav/Dev/synx_ai_robot/data-bots/%i/config.json
+Environment=IIROBOT_BOTS=/home/jaroslav/Dev/synx_ai_robot/data-bots/%i/bots.json
+ExecStart=/home/jaroslav/Dev/synx_ai_robot/run_worker.sh --config /home/jaroslav/Dev/synx_ai_robot/data-bots/%i/bot_worker.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

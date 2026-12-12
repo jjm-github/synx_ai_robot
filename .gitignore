@@ -10,3 +10,6 @@ dist/
 tmp/
 *.deb
 *.part
+rust/target/
+data-bots/
+rust/bin/

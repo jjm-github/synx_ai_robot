@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Диалог с ботом</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="sess-header">
+  <div>
+    <h1 id="title">Диалог</h1>
+    <div class="sess-meta" id="meta"></div>
+  </div>
+  <div class="spacer"></div>
+  <div class="chips" id="tokens"></div>
+</header>
+<div class="sess-wrap">
+  <details class="memory" id="memory" hidden>
+    <summary>Память диалога (сводка)</summary>
+    <pre id="memory-text"></pre>
+  </details>
+  <div id="messages"></div>
+  <div class="empty" id="empty" hidden>Сообщений пока нет.</div>
+</div>
+<script src="/session.js"></script>
+</body>
+</html>

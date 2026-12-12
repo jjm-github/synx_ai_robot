@@ -42,6 +42,12 @@ command -v iconutil >/dev/null || die "нет iconutil (Xcode Command Line Tools
 cd "$ROOT"
 mkdir -p "$BUILD" "$DIST"
 
+# Rust-шлюз (если есть cargo). Без него приложение работает на чистом Python.
+"$ROOT/packaging/build_rust.sh" || true
+RUST_DATA=()
+[ -f "$ROOT/rust/bin/iirobot-gateway" ] && \
+  RUST_DATA=(--add-data "$ROOT/rust/bin:rust/bin")
+
 log "Зависимости сборки"
 "$PY" -m pip install --upgrade --quiet pip
 "$PY" -m pip install --quiet -r requirements.txt pyinstaller
@@ -78,6 +84,9 @@ rm -rf "$APP_PATH" "$BUILD/pyinstaller"
   --specpath "$BUILD/pyinstaller" \
   --add-data "$ROOT/static:static" \
   --add-data "$ROOT/prompts:prompts" \
+  --add-data "$ROOT/monitor_web:monitor_web" \
+  --hidden-import monitor \
+  "${RUST_DATA[@]}" \
   --collect-all sherpa_onnx \
   --collect-all reportlab \
   --collect-all webview \
@@ -164,6 +173,12 @@ rm -rf "$STAGE" "$DMG"
 mkdir -p "$STAGE"
 cp -R "$APP_PATH" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
+cat > "$STAGE/iiRobot Monitor.command" <<'CMDFILE'
+#!/bin/bash
+# Монитор бот-воркеров: активность и учёт токенов.
+exec "/Applications/iiRobot.app/Contents/MacOS/iiRobot" --iirobot-module monitor "$@"
+CMDFILE
+chmod +x "$STAGE/iiRobot Monitor.command"
 cat > "$STAGE/Установка.txt" <<EOF
 iiRobot $VERSION для macOS ($ARCH_LABEL)
 

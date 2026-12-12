@@ -4,6 +4,7 @@ import html as html_lib
 import json
 import re
 import shutil
+import threading
 import time
 import uuid
 from datetime import date, datetime, timedelta
@@ -13,10 +14,12 @@ from typing import Any
 import requests
 from PIL import Image
 
+import bot_policy
 import comfy_server
 import console_log
 import db
 import doc_flow
+import links
 import fs_tools
 import mcp_manager
 import mcp_runtime
@@ -26,6 +29,7 @@ import passport_batch
 import pdf_cache
 import pipeline_queue
 import publish_flow
+import synx
 import synx_tools
 import script_tools
 import shot_script
@@ -1297,6 +1301,48 @@ WEB_TOOLS = [
 ]
 
 TOOLS = [IMAGE_TOOL, VERSION_GEN_TOOL, PDF_TOOL, PDF_RENDER_TOOL, VERIFY_PDF_TOOL, REPAIR_PDF_TOOL, DAILY_PDF_TOOL, PUBLISH_TOOL, FFMPEG_TOOL] + TEXT_DOC_TOOLS + COMFY_SERVER_TOOLS + WEB_TOOLS + MCP_TOOLS + SYNX_TOOLS + FS_TOOLS
+
+# Инструменты, которые существуют только в режиме бота (synx:*).
+BOT_ONLY_TOOLS = [
+    {"type": "function", "function": {
+        "name": "synx_new_comments",
+        "description": ("Fresh synx comments/mentions of a project for a period, newest first. "
+                        "Each item has id, author, created_at, full body and a ready link "
+                        "(url) to the comment, so you can quote it and point the user to it."),
+        "parameters": {"type": "object", "properties": {
+            "project": {"type": "string"},
+            "since_hours": {"type": "integer", "default": 24},
+            "limit": {"type": "integer", "default": 100},
+            "mentions_only": {"type": "boolean", "default": False},
+        }, "required": ["project"]},
+    }},
+    {"type": "function", "function": {
+        "name": "synx_link",
+        "description": ("Build a permanent synx link (project/entity/task/version/comment) "
+                        "to include in the answer."),
+        "parameters": {"type": "object", "properties": {
+            "project": {"type": "string"},
+            "kind": {"type": "string", "enum": ["shot", "asset", "sequence"]},
+            "name": {"type": "string"},
+            "version": {"type": "string"},
+            "task_type": {"type": "string"},
+            "task_name": {"type": "string"},
+            "comment_id": {"type": "string"},
+            "chat_kind": {"type": "string", "enum": ["entity", "task", "version"]},
+            "chat_target": {"type": "string"},
+        }, "required": ["project"]},
+    }},
+    {"type": "function", "function": {
+        "name": "chat_show_image",
+        "description": ("Attach an image to the reply in the chat: a synx file link "
+                        "(/f/... or /files/<id>), an http(s) URL or a local file under "
+                        "data/chat. Use it to show a frame, reference or screenshot."),
+        "parameters": {"type": "object", "properties": {
+            "source": {"type": "string"},
+            "caption": {"type": "string"},
+        }, "required": ["source"]},
+    }},
+]
 GEN_RE = re.compile(
     r"(нарисуй|сгенер|сгенерируй|сделай\s+(картин|изображ|кадр|арт)|"
     r"draw|generate\s+(an?\s+)?image|make\s+(an?\s+)?image|create\s+(an?\s+)?image)",
@@ -2170,6 +2216,28 @@ def _history_messages(session_id: str) -> list[dict[str, Any]]:
             f"- version: {focus.get('version') or '—'}\n"
             "Работай только с этим шотом, пока пользователь явно не назовёт другой. "
             "Упоминание версии — референс, а не разрешение публиковать.")})
+    if bot_policy.is_bot_session(session_id):
+        out.append({"role": "system", "content": (
+            "## Режим бота в synx\n"
+            "Ты работаешь в личном чате synx от имени пользователя. Доступны: "
+            "чтение проекта, новые комментарии (synx_new_comments), цитирование "
+            "со ссылкой, создание сущностей и задач, комментарии в сущность и "
+            "задачу, публикация ТЕКСТА версией под задачей (publish_text_document), "
+            "ссылки (synx_link), показ картинок в чат (chat_show_image).\n"
+            "Недоступны и не предлагай: ComfyUI и любые генерации (картинки, видео, "
+            "воркфлоу), shell/ffmpeg, запись и удаление файлов, MCP, удаление "
+            "сущностей/задач/версий, медиа-публикации и PDF-сборки. Если просят "
+            "сгенерировать изображение или видео — объясни, что в режиме бота это "
+            "отключено, и предложи текстовый план или задачу.\n"
+            "Ссылки бери готовые из результатов инструментов (поле url) или строй "
+            "через synx_link; не выдумывай адреса. Публикуй только по явной просьбе."
+        )})
+    if bot_policy.is_bot_session(session_id):
+        mem = db.get_bot_memory(session_id)
+        summary = str((mem or {}).get("summary") or "").strip()
+        if summary:
+            out.append({"role": "system", "content": (
+                "## Память диалога (сводка прошлых сообщений)\n\n" + summary)})
     ctx = db.get_chat_context(session_id)
     if ctx:
         out.append({"role": "system",
@@ -2570,6 +2638,60 @@ def _execute_tool(name: str, args: dict[str, Any], images: list[dict[str, Any]],
                   progress=None, session_id: str | None = None
                   ) -> tuple[Any, list[dict[str, Any]], str | None]:
     """Returns (tool_result, generated_images, playlist_text)."""
+    denied = bot_policy.guard(name, session_id)
+    if denied is not None:
+        return denied, [], None
+
+    if name == "chat_show_image":
+        src = str(args.get("source") or "").strip()
+        caption = str(args.get("caption") or "").strip()
+        if not src:
+            return {"error": "source is required"}, [], None
+        if (src.startswith(("http://", "https://"))
+                or src.startswith(("/files/", "/f/", "/api/", "/p/"))):
+            return {"ok": True, "chat_image": {"url": src, "caption": caption}}, [], None
+        path = Path(src).expanduser().resolve()
+        try:
+            path.relative_to(DATA_DIR.resolve())
+        except Exception:
+            return {"error": "local image must be under data/"}, [], None
+        if not path.is_file():
+            return {"error": f"image not found: {src}"}, [], None
+        return {"ok": True, "chat_image": {"path": str(path), "caption": caption}}, [], None
+    if name == "synx_link":
+        cfg = load_config()
+        base = str(cfg["synx"]["base_url"])
+        project = str(args.get("project") or "").strip()
+        kind = str(args.get("kind") or "shot")
+        ent = str(args.get("name") or "").strip()
+        if not project:
+            return {"error": "project is required"}, [], None
+        if args.get("comment_id"):
+            url = links.comment_url(base, project, kind, ent,
+                                    str(args["comment_id"]),
+                                    str(args.get("chat_kind") or "entity"),
+                                    str(args.get("chat_target") or "") or None)
+        elif args.get("version"):
+            url = links.version_url(base, project, kind, ent, str(args["version"]),
+                                    args.get("task_type"), args.get("task_name"))
+        elif args.get("task_type") and args.get("task_name"):
+            url = links.task_url(base, project, kind, ent,
+                                 str(args["task_type"]), str(args["task_name"]))
+        elif ent:
+            url = links.entity_url(base, project, kind, ent)
+        else:
+            url = f"{base.rstrip('/')}/p/{project}"
+        return {"ok": True, "url": url}, [], None
+    if name == "synx_new_comments":
+        try:
+            return synx_tools.new_comments(
+                str(args.get("project") or ""),
+                since_hours=int(args.get("since_hours") or 24),
+                limit=int(args.get("limit") or 100),
+                mentions_only=bool(args.get("mentions_only")),
+            ), [], None
+        except Exception as exc:
+            return {"error": str(exc)}, [], None
     if name == "open_url":
         import webbrowser
         url = str(args.get("url") or "").strip()
@@ -3230,7 +3352,82 @@ def _artifact_events(result: Any, tool_name: str = "",
             "type": "artifact", "artifact": "version", "name": version_code,
             "text": text, "url": result.get("url") or result.get("synx_url"),
         })
+
+    task = result.get("task")
+    if isinstance(task, dict) and result.get("task_url"):
+        out.append({
+            "type": "artifact", "artifact": "task",
+            "name": task.get("task_name"),
+            "text": f"Задача {task.get('task_name')} ({task.get('task_type')})",
+            "url": result.get("task_url"),
+        })
+
+    img = result.get("chat_image")
+    if isinstance(img, dict) and (img.get("url") or img.get("path")):
+        src = str(img.get("url") or img.get("path") or "")
+        out.append({
+            "type": "artifact", "artifact": "image",
+            "name": Path(src).name,
+            "text": img.get("caption") or "Изображение",
+            "url": img.get("url"), "path": img.get("path"),
+        })
     return out
+
+
+_SUMMARY_LOCK = threading.Lock()
+
+
+def maybe_summarize(session_id: str) -> None:
+    """Пережать старую часть диалога бота в сводку (долговременная память).
+
+    Вызывается в фоне после ответа, поэтому не задерживает реплай.
+    Хранится одна сводка на диалог (`bot_memory`), последние сообщения
+    остаются в истории как есть.
+    """
+    if not bot_policy.is_bot_session(session_id):
+        return
+    cfg = load_config()
+    mc = cfg.get("bot_memory") or {}
+    if mc.get("enabled", True) is False:
+        return
+    keep = int(mc.get("keep_recent") or 16)
+    after = int(mc.get("summarize_after") or 20)
+    max_chars = int(mc.get("max_chars") or 4000)
+
+    with _SUMMARY_LOCK:
+        mem = db.get_bot_memory(session_id) or {}
+        up_to = int(mem.get("up_to_id") or 0)
+        rows = db.messages_for_summary(session_id, up_to, keep)
+        if len(rows) < after:
+            return
+        transcript = "\n".join(
+            f"{r.get('role')}: {(r.get('content') or '')[:1500]}" for r in rows)
+        previous = str(mem.get("summary") or "").strip()
+        system = (
+            "Ты ведёшь долговременную память рабочего диалога production-ассистента. "
+            "Обнови сводку так, чтобы по ней можно было продолжить разговор без "
+            "старых сообщений. Сохрани: кто пользователь и его предпочтения; "
+            "проекты, шоты, ассеты, задачи и версии, которые обсуждались; принятые "
+            "решения; что уже сделано; какие действия остались незакрытыми. "
+            "Пиши по-русски, короткими пунктами, без выдумок. "
+            f"Не длиннее {max_chars} символов."
+        )
+        user = (f"Предыдущая сводка:\n{previous or '(нет)'}\n\n"
+                f"Новые сообщения:\n{transcript}")
+        try:
+            text, _ = AIClient(cfg).chat(
+                [{"role": "system", "content": system},
+                 {"role": "user", "content": user}],
+                max_tokens=900, extra={"temperature": 0})
+        except Exception as exc:
+            console_log.log("err", f"память диалога: {exc}", session_id=session_id)
+            return
+        summary = (text or "").strip()[:max_chars]
+        if not summary:
+            return
+        db.set_bot_memory(session_id, summary, int(rows[-1]["id"]))
+        console_log.log("memory", f"сводка обновлена до #{rows[-1]['id']}",
+                        session_id=session_id)
 
 
 def chat_export_markdown(session_id: str = "default") -> dict[str, Any]:
@@ -4133,7 +4330,7 @@ def chat_turn(session_id: str, text: str, images: list[dict[str, Any]] | None = 
             emit({"type": "stage", "text": "Думаю...", "step": step_no})
             if _step:
                 _check_cancel(job or {})
-            msg, u = ai.chat_message(history, tools=TOOLS)
+            msg, u = ai.chat_message(history, tools=bot_policy.tools_for(session_id, TOOLS, BOT_ONLY_TOOLS))
             usage["input"] += u.get("input", 0)
             usage["output"] += u.get("output", 0)
             emit({"type": "step_usage", "step": step_no,
@@ -4275,7 +4472,8 @@ def _check_cancel(job: dict[str, Any]) -> None:
         raise ChatCancelled("Прервано пользователем")
 
 
-def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]]) -> str:
+def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]],
+                   delegation: dict[str, Any] | None = None) -> str:
     job_id = uuid.uuid4().hex[:16]
     job = {"id": job_id, "session_id": session_id, "status": "running",
            "events": [], "result": None, "error": None}
@@ -4291,6 +4489,9 @@ def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]]) -> 
             job["events"].append(evt)
 
     def run():
+        # X-Bot-Dialog на время этого turn'а: инструменты ходят в synx
+        # от имени пользователя, который написал боту.
+        token = synx.set_delegation((delegation or {}).get("token"))
         try:
             result = chat_turn(session_id, text, images, progress=progress, job=job)
             with _JOBS_LOCK:
@@ -4298,6 +4499,9 @@ def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]]) -> 
                 job["status"] = "done"
             console_log.log("job", f"Задание {job_id}: готово", job_id=job_id,
                             session_id=session_id)
+            if bot_policy.is_bot_session(session_id):
+                threading.Thread(target=maybe_summarize, args=(session_id,),
+                                 daemon=True, name="chat-memory").start()
         except ChatCancelled as exc:
             with _JOBS_LOCK:
                 job["status"] = "cancelled"
@@ -4312,6 +4516,8 @@ def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]]) -> 
                 job["status"] = "error"
             console_log.log("err", f"Задание {job_id}: {exc}", job_id=job_id,
                             session_id=session_id)
+        finally:
+            synx.reset_delegation(token)
 
     threading.Thread(target=run, daemon=True, name="chat-job").start()
     return job_id

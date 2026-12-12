@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.1.0"
 
 ROOT = Path(__file__).resolve().parent
 # Env overrides let a system-wide install keep mutable data in the user's
@@ -36,6 +36,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "base_url": "https://synks.ru",
         "login": "p.robot",
         "password": "",
+        "token": "",
         "projects": ["colossus", "liberia"],
         "scan_workers": 12,
         "include_task_comments": True,
@@ -102,6 +103,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "models_dir": "data/voice/models",
     },
     "ui": {"window_width": 1500, "window_height": 960},
+    # Долговременная память диалогов бота (сессии synx:*): старая часть
+    # пережимается в сводку, последние сообщения остаются как есть.
+    "bot_memory": {
+        "enabled": True,
+        "keep_recent": 16,
+        "summarize_after": 20,
+        "max_chars": 4000,
+    },
 }
 
 DEFAULT_BOTS = [
