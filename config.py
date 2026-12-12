@@ -102,6 +102,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "sample_rate": 16000,
         "models_dir": "data/voice/models",
     },
+    # Видимый в synx онлайн-статус, пока робот запущен.
+    "presence": {"enabled": True, "interval_sec": 25, "source": "desktop"},
     "ui": {"window_width": 1500, "window_height": 960},
     # Долговременная память диалогов бота (сессии synx:*): старая часть
     # пережимается в сводку, последние сообщения остаются как есть.

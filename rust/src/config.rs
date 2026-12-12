@@ -195,6 +195,7 @@ pub fn default_config() -> Value {
             "sample_rate": 16000,
             "models_dir": "data/voice/models",
         },
+        "presence": { "enabled": true, "interval_sec": 25, "source": "desktop" },
         "ui": { "window_width": 1500, "window_height": 960 },
         "bot_memory": {
             "enabled": true,

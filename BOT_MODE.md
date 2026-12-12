@@ -168,6 +168,27 @@ journalctl --user -u iirobot-bot@synks.ru -f
 `config.json`. Для каждого инстанса воркеру нужен свой `synx.base_url` и
 свой Bearer-токен этого пользователя.
 
+## Онлайн-статус
+
+Бот виден online, пока жив хотя бы один его процесс:
+
+- **воркер** шлёт heartbeat каждые 20 секунд (TTL на сервере 2 минуты);
+- **локальное окно робота** отправляет `POST /api/bots/presence` каждые
+  25 секунд (`presence.py`), поэтому `p.robot` online и без воркера.
+
+Настройка в `config.json`:
+
+```json
+"presence": {"enabled": true, "interval_sec": 25, "source": "desktop"}
+```
+
+Пока движок не знает endpoint (404/405), робот молчит и проверяет редко;
+после обновления `synx_engine` статус начнёт работать без перезапуска окна.
+Задание для движка: `synx_engine/BOT_ONLINE_TASK.md`.
+
+Монитор показывает два статуса: **процесс** (health воркера) и **synx**
+(online по данным инстанса).
+
 ## Монитор (GUI)
 
 `monitor.py` + `monitor_web/` — кросс-платформенное окно (pywebview) с

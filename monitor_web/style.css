@@ -121,6 +121,8 @@ table.grid.compact th, table.grid.compact td { padding: 4px 10px; }
 .bot-name { color: var(--bot); }
 .user-name { color: var(--user); }
 .time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.online { color: var(--ok); }
+.offline { color: var(--bad); }
 .preview { color: #98a1a9; max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .filter {

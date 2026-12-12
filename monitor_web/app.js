@@ -109,6 +109,8 @@ function renderWorkers(o) {
     dot.title = w.online ? "online" : "offline";
     st.append(dot);
     tr.append(st);
+    tr.append(td(w.synx_online ? "online" : "offline",
+                 w.synx_online ? "online" : "offline"));
     tr.append(td(w.instance));
     const bot = td(w.bot, "bot-name");
     tr.append(bot);
@@ -124,7 +126,7 @@ function renderWorkers(o) {
   if (!body.children.length) {
     const tr = document.createElement("tr");
     const cell = td("нет воркеров", "empty");
-    cell.colSpan = 10;
+    cell.colSpan = 11;
     tr.append(cell);
     body.append(tr);
   }

@@ -158,6 +158,7 @@ def presence_directory(inst: dict[str, Any]) -> dict[str, dict]:
                         result[uid] = {
                             "short_name": item.get("short_name") or "",
                             "full_name": item.get("full_name") or "",
+                            "online": bool(item.get("online")),
                         }
         except Exception:
             pass
@@ -333,6 +334,8 @@ def instance_stats(inst: dict[str, Any]) -> dict[str, Any]:
         "sessions": sessions,
         "users": list(users.values()),
         "daily": daily,
+        "bot_online": bool((directory.get(inst.get("bot_id") or "") or {})
+                           .get("online")),
         "totals": {
             "sessions": len(sessions),
             "users": len(users),
@@ -374,6 +377,7 @@ def overview() -> dict[str, Any]:
             "projects": inst["projects"],
             **health,
             **stats["totals"],
+            "synx_online": stats.get("bot_online", False),
             "active": bool(last_at) and last_at >= time.strftime(
                 "%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 300)),
         })

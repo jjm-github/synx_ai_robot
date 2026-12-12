@@ -20,6 +20,8 @@ from pathlib import Path
 
 import uvicorn
 
+import presence as presence_mod
+
 from config import APP_VERSION, ensure_files, load_config
 
 
@@ -274,6 +276,15 @@ def main() -> int:
 
     ensure_files()
     cfg = load_config()
+
+    # Онлайн-статус в synx, пока процесс жив (см. presence.py).
+    if (os.environ.get("IIROBOT_NO_PRESENCE") or "").strip().lower() \
+            not in ("1", "true", "yes"):
+        try:
+            presence_mod.start(cfg, APP_VERSION)
+        except Exception:
+            pass
+
     port = args.port or free_port()
     url = f"http://{args.host}:{port}"
 

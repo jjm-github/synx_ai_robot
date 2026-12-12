@@ -670,12 +670,24 @@ class BotWorker:
     def _heartbeat_loop(self) -> None:
         while not self.stop_event.is_set():
             worker_id = str(self.cfg["worker"].get("id") or "")
-            if worker_id:
+            if not worker_id:
+                try:
+                    self._ensure_registration()
+                except Exception as exc:
+                    self.log.debug("register: %s", exc)
+            else:
                 try:
                     self.synx.heartbeat(worker_id)
                 except Exception as exc:
-                    self.log.debug("heartbeat: %s", exc)
-            self.stop_event.wait(30)
+                    text = str(exc)
+                    self.log.debug("heartbeat: %s", text)
+                    if "404" in text:
+                        # строку воркера удалили на сервере — регистрируемся заново
+                        self.cfg["worker"]["id"] = ""
+                        self.cfg["worker"]["secret"] = ""
+                        save_config(self.cfg_path, self.cfg)
+            # 20 с: при TTL 2 минуты остаётся два шанса на сетевой сбой
+            self.stop_event.wait(20)
 
     def _purge_loop(self) -> None:
         days = int(self.cfg["retention"].get("days") or 0)
