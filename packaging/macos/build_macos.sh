@@ -113,6 +113,8 @@ rm -rf "$APP_PATH" "$BUILD/pyinstaller"
   frozen_entry.py
 
 [ -x "$APP_PATH/Contents/MacOS/$APP" ] || die "не появился $APP_PATH/Contents/MacOS/$APP"
+# PyInstaller может потерять exec-бит у datas — шлюзу он нужен.
+find "$APP_PATH" -type f -name 'iirobot-gateway' -exec chmod +x {} \; 2>/dev/null || true
 ok "Bundle: $APP_PATH ($(du -sh "$APP_PATH" | cut -f1))"
 
 # ------------------------------------------------------------------ tools --
