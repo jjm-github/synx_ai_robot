@@ -22,7 +22,7 @@ from typing import Any
 
 import requests
 import uvicorn
-from fastapi import FastAPI, Form, HTTPException, Request, UploadFile, File
+from fastapi import Body, FastAPI, Form, HTTPException, Request, UploadFile, File
 from fastapi.responses import JSONResponse
 
 BOT = {"id": "bot1", "short_name": "p.robot.test", "full_name": "Test Bot",
@@ -42,6 +42,7 @@ STATE: dict[str, Any] = {
     "secret": "",
     "workers": {},
     "dialogs": {},
+    "stop": {},
 }
 
 app = FastAPI(title="mock synx")
@@ -139,9 +140,46 @@ async def send_dm(user_id: str, request: Request,
     saved = []
     for f in files or []:
         saved.append({"name": f.filename, "size": len(await f.read())})
-    STATE["replies"].append({"to": user_id, "body": body, "files": saved,
-                             "at": datetime.now(timezone.utc).isoformat()})
-    return {"ok": True, "comments": []}
+    rid = "r" + uuid.uuid4().hex[:10]
+    reply = {"id": rid, "to": user_id, "body": body, "files": saved,
+             "history": [body], "author_id": BOT["id"],
+             "at": datetime.now(timezone.utc).isoformat()}
+    STATE["replies"].append(reply)
+    return {"ok": True, "comments": [{
+        "id": rid, "author_id": BOT["id"], "author": BOT["short_name"],
+        "body": body, "attachments": saved,
+        "created_at": reply["at"], "updated_at": None}]}
+
+
+@app.patch("/api/direct/messages/{message_id}")
+def edit_dm(message_id: str, request: Request, payload: dict = Body(...)):
+    _auth(request)
+    for reply in reversed(STATE["replies"]):
+        if reply["id"] == message_id:
+            reply["body"] = str(payload.get("body") or "")
+            reply["history"].append(reply["body"])
+            return {"ok": True}
+    raise HTTPException(404, "Message not found")
+
+
+@app.get("/api/bots/dialogs/{dialog_id}/control")
+def control(dialog_id: str, request: Request):
+    _auth(request)
+    return {"stop": bool(STATE["stop"].get(dialog_id))}
+
+
+@app.post("/api/bots/dialogs/{dialog_id}/control/ack")
+def control_ack(dialog_id: str, request: Request):
+    _auth(request)
+    STATE["stop"][dialog_id] = False
+    return {"ok": True}
+
+
+@app.post("/admin/stop")
+def admin_stop(payload: dict = Body(default={})):
+    dialog_id = str(payload.get("dialog") or "d1")
+    STATE["stop"][dialog_id] = True
+    return {"ok": True, "dialog": dialog_id}
 
 
 @app.get("/files/{file_id}")

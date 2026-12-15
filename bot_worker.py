@@ -427,6 +427,36 @@ class SynxBotClient:
             raise SynxError(f"send dm: {r.status_code} {r.text[:500]}")
         return r.json()
 
+    def edit_dm(self, message_id: str, body: str) -> dict[str, Any]:
+        r = self.request("PATCH", f"/api/direct/messages/{message_id}",
+                         json={"body": body})
+        if r.status_code >= 400:
+            raise SynxError(f"edit dm: {r.status_code} {r.text[:300]}")
+        return r.json()
+
+    def control_stop(self, dialog_id: str) -> bool | None:
+        """True/False — запрошен ли стоп; None — endpoint не поддержан."""
+        try:
+            r = self.request("GET", f"/api/bots/dialogs/{dialog_id}/control",
+                             timeout=10)
+        except Exception:
+            return None
+        if r.status_code in (404, 405):
+            return None
+        if r.status_code >= 400:
+            return False
+        try:
+            return bool((r.json() or {}).get("stop"))
+        except Exception:
+            return False
+
+    def control_ack(self, dialog_id: str) -> None:
+        try:
+            self.request("POST", f"/api/bots/dialogs/{dialog_id}/control/ack",
+                         timeout=10)
+        except Exception:
+            pass
+
     def download(self, url: str, dst: Path) -> Path:
         dst.parent.mkdir(parents=True, exist_ok=True)
         r = self.request("GET", url, stream=True)
@@ -539,6 +569,8 @@ class BotWorker:
         self._hb: threading.Thread | None = None
         self._pull: threading.Thread | None = None
         self._purge: threading.Thread | None = None
+        self._control_ok = False
+        self._control_checked = 0.0
 
     # --- жизненный цикл ---------------------------------------------------
 
@@ -767,10 +799,62 @@ class BotWorker:
         return "\n".join(lines)
 
     def _typing_loop(self, dialog_id: str, done: threading.Event) -> None:
+        # TTL на сервере 6 с — пингуем чаще, чтобы «печатает…» и кнопка Stop
+        # не мигали.
         while not self.stop_event.is_set() and not done.is_set():
             self.synx.typing(dialog_id)
-            if done.wait(15):
+            if done.wait(3):
                 return
+
+    def _bot_message_id(self, data: dict[str, Any], bot_id: str) -> str:
+        for c in reversed(data.get("comments") or []):
+            if str(c.get("author_id") or "") == str(bot_id) and c.get("id"):
+                return str(c["id"])
+        return ""
+
+    def _edit_message(self, message_id: str, body: str) -> bool:
+        if not message_id:
+            return False
+        try:
+            self.synx.edit_dm(message_id, body)
+            return True
+        except Exception as exc:
+            self.log.debug("edit dm: %s", exc)
+            return False
+
+    def _stop_requested(self, dialog_id: str) -> bool:
+        now = time.time()
+        if not self._control_ok and now - self._control_checked < 30:
+            return False
+        res = self.synx.control_stop(dialog_id)
+        self._control_checked = now
+        if res is None:
+            self._control_ok = False
+            return False
+        self._control_ok = True
+        return bool(res)
+
+    def _stage_fmt(self, text: str) -> str:
+        """Курсив для нового engine (есть control-endpoint), иначе простой текст."""
+        return f"*{text}*" if self._control_ok else str(text)
+
+    def _finalize_message(self, user_id: str, message_id: str,
+                          body: str, files: list[Path]) -> None:
+        limit = int(self.cfg["dialog"].get("max_reply_chars") or 3500)
+        chunks = split_reply(body, limit)
+        if not chunks and files:
+            chunks = [""]
+        if not chunks:
+            chunks = ["Готово."]
+        if not message_id or not self._edit_message(message_id, chunks[0]):
+            self._send_reply(user_id, body, files)
+            return
+        rest = chunks[1:]
+        for idx, chunk in enumerate(rest):
+            last = idx == len(rest) - 1
+            self.synx.send_dm(user_id, chunk, files if last else None)
+        if files and not rest:
+            self.synx.send_dm(user_id, "", files)
 
     def process(self, payload: dict[str, Any]) -> None:
         message = payload.get("message") or {}
@@ -786,6 +870,8 @@ class BotWorker:
             return
         dialog = payload.get("dialog") or {}
         dialog_id = str(dialog.get("id") or "")
+        bot = payload.get("bot") or {}
+        bot_id = str(bot.get("id") or self.cfg["bot"].get("id") or "")
         self.store.put_dialog(user_id, dialog, payload.get("scope") or {})
 
         text = str(message.get("body") or "").strip()
@@ -797,34 +883,49 @@ class BotWorker:
 
         delegation = {"token": dialog.get("token"), "dialog_id": dialog_id}
 
-        if self.cfg["dialog"].get("ack_message", True):
-            try:
-                self.synx.send_dm(user_id, str(self.cfg["dialog"].get("ack_text")
-                                               or "Принял, работаю…"))
-            except Exception as exc:
-                self.log.warning("ack не отправлен: %s", exc)
-
         typing_done = threading.Event()
         if dialog_id:
             threading.Thread(target=self._typing_loop, args=(dialog_id, typing_done),
                              daemon=True).start()
+            # стоп, оставшийся с прошлого хода, не должен прервать новый
+            self.synx.control_ack(dialog_id)
+            # заодно узнаём, поддерживает ли движок control/Stop
+            self._stop_requested(dialog_id)
+
+        # Одно сообщение на весь ход: этапы дописываются в него курсивом,
+        # в конце оно заменяется ответом.
+        try:
+            sent = self.synx.send_dm(user_id, self._stage_fmt("Анализирую запрос…"))
+            reply_id = self._bot_message_id(sent, bot_id)
+        except Exception:
+            typing_done.set()
+            raise
 
         try:
             job_id = self.engine.send(self._session_id(payload), full_text, images,
                                       delegation)
         except Exception:
             typing_done.set()
+            self._edit_message(reply_id, "*Не удалось запустить задачу.*")
             raise
         self.log.info("job %s: %s / %s", job_id, user.get("short_name"), text[:200])
 
         started = time.time()
-        last_progress = 0.0
-        last_stage = ""
+        stages: list[str] = []
+        seen_stages: set[str] = set()
+        last_edit = 0.0
+        stop_sent = False
         result: dict[str, Any] | None = None
         while True:
-            if self.stop_event.is_set():
+            if not stop_sent and self.stop_event.is_set():
                 self.engine.stop(job_id)
-                raise RuntimeError("воркер останавливается")
+                stop_sent = True
+                typing_done.set()
+            if not stop_sent and dialog_id and self._stop_requested(dialog_id):
+                self.log.info("job %s: запрошен Stop", job_id)
+                self.engine.stop(job_id)
+                stop_sent = True
+                typing_done.set()
             job = self.engine.job(job_id)
             status = str(job.get("status") or "")
             if status in ("done", "error", "cancelled"):
@@ -833,35 +934,42 @@ class BotWorker:
             if time.time() - started > int(self.cfg["dialog"].get("max_job_sec", 3600)):
                 self.engine.stop(job_id)
                 raise RuntimeError("превышено время выполнения задания")
-            if self.cfg["dialog"].get("progress", True):
-                for evt in reversed(job.get("events") or []):
-                    if evt.get("type") == "stage" and evt.get("text"):
-                        stage = str(evt["text"])
-                        if stage != last_stage and \
-                                time.time() - last_progress > int(
-                                    self.cfg["dialog"].get("progress_every_sec", 25)):
-                            last_stage = stage
-                            last_progress = time.time()
-                            try:
-                                self.synx.send_dm(user_id, f"⏳ {stage}")
-                            except Exception:
-                                pass
-                        break
+            if not stop_sent:
+                changed = False
+                for evt in job.get("events") or []:
+                    if (isinstance(evt, dict) and evt.get("type") == "stage"
+                            and evt.get("text")):
+                        raw = str(evt["text"]).strip()
+                        key = raw.rstrip(".… ").lower()
+                        if key and key not in seen_stages:
+                            seen_stages.add(key)
+                            stages.append(raw)
+                            changed = True
+                if changed and time.time() - last_edit >= 0.5:
+                    progress = "\n".join(self._stage_fmt(s) for s in stages[-12:])
+                    if self._edit_message(reply_id, progress):
+                        last_edit = time.time()
             time.sleep(1)
 
         if result is None:
             raise RuntimeError("нет результата задания")
+        typing_done.set()
+        if stop_sent or result.get("status") == "cancelled":
+            self._edit_message(reply_id, self._stage_fmt("Остановлено."))
+            if dialog_id:
+                self.synx.control_ack(dialog_id)
+            self.store.mark_seen(message_id)
+            return
         if result.get("status") != "done":
             raise RuntimeError(str(result.get("error") or result.get("status")))
 
-        typing_done.set()
         payload_result = result.get("result") or {}
         body, generated = self._extract_result(payload_result)
         images = self._collect_images(payload_result)
         files = (generated + images)[:10]
         if not body and not files:
             body = "Готово."
-        self._send_reply(user_id, body, files)
+        self._finalize_message(user_id, reply_id, body, files)
         self.store.mark_seen(message_id)
 
     def _collect_images(self, result: dict[str, Any]) -> list[Path]:
