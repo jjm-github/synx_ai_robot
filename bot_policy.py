@@ -55,6 +55,7 @@ CHAT_TOOLS = {
 LOCAL_READ_TOOLS = {
     "web_search",
     "web_fetch",
+    "web_image_search",
 }
 
 BOT_ALLOWED = (READ_TOOLS | COMMENT_TOOLS | WRITE_TOOLS | CHAT_TOOLS

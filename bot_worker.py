@@ -759,8 +759,21 @@ class BotWorker:
             if mime.startswith("image/") or dst.suffix.lower() in {
                 ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"
             }:
+                if dst.suffix.lower() not in {
+                    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"
+                }:
+                    ext = (mimetypes.guess_extension(
+                        (mime or "image/png").split(";")[0].strip())
+                        or ".png")
+                    new_dst = dst.with_suffix(ext)
+                    try:
+                        dst.rename(new_dst)
+                        dst = new_dst
+                    except Exception:
+                        pass
                 images.append({"name": name, "path": str(dst),
-                               "url": f"/api/chat/file/uploads/{dst.name}"})
+                               "url": f"/api/chat/file/uploads/{dst.name}",
+                               "mime": mime or "image/png", "kind": "image"})
             else:
                 notes.append(f"[вложение: {name} — локально {dst}]")
         return images, "\n".join(notes)
@@ -972,6 +985,55 @@ class BotWorker:
         self._finalize_message(user_id, reply_id, body, files)
         self.store.mark_seen(message_id)
 
+    def _download_web_image(self, url: str, dst: Path,
+                            referer: str = "") -> Path:
+        """Скачать картинку из интернета с браузерными заголовками и лимитом."""
+        headers = {
+            "User-Agent": ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                           "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
+        }
+        if referer:
+            headers["Referer"] = referer
+        r = requests.get(url, headers=headers, timeout=30, stream=True)
+        if r.status_code >= 400:
+            raise SynxError(f"image {url}: HTTP {r.status_code}")
+        ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype and not ctype.startswith("image/"):
+            raise SynxError(f"image {url}: не картинка ({ctype})")
+        known = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+        ext = ""
+        if ctype.startswith("image/"):
+            ext = mimetypes.guess_extension(ctype) or ""
+            if ext == ".jpe":
+                ext = ".jpg"
+        if ext:
+            if dst.suffix.lower() != ext:
+                dst = dst.with_suffix(ext)
+        elif dst.suffix.lower() not in known:
+            dst = dst.with_suffix(".jpg")
+        limit = 25 * 1024 * 1024
+        size = 0
+        try:
+            with dst.open("wb") as fh:
+                for chunk in r.iter_content(1 << 16):
+                    if not chunk:
+                        continue
+                    size += len(chunk)
+                    if size > limit:
+                        raise SynxError(f"image too large: {url}")
+                    fh.write(chunk)
+            if size == 0:
+                raise SynxError(f"empty image: {url}")
+        except Exception:
+            try:
+                dst.unlink(missing_ok=True)
+            except Exception:
+                pass
+            raise
+        return dst
+
     def _collect_images(self, result: dict[str, Any]) -> list[Path]:
         """Картинки из artifact-событий (chat_show_image, версии и т.п.)."""
         out: list[Path] = []
@@ -983,22 +1045,37 @@ class BotWorker:
                 continue
             path = str(evt.get("path") or "")
             url = str(evt.get("url") or "")
+            referer = str(evt.get("referer") or "")
+            thumb = str(evt.get("thumbnail") or "")
             dst: Path | None = None
             if path and Path(path).is_file():
                 dst = Path(path)
             elif url:
                 name = safe_name(Path(urlparse(url).path).name or "image")
-                dst = UPLOADS / f"{uuid.uuid4().hex[:12]}_{name}"
-                try:
-                    if url.startswith("/"):
-                        self.synx.download(url, dst)
-                    else:
-                        r = requests.get(url, timeout=60)
-                        r.raise_for_status()
-                        dst.write_bytes(r.content)
-                except Exception as exc:
-                    self.log.warning("картинка %s: %s", url, exc)
-                    dst = None
+                base_dst = UPLOADS / f"{uuid.uuid4().hex[:12]}_{name}"
+                UPLOADS.mkdir(parents=True, exist_ok=True)
+                if url.startswith("/"):
+                    try:
+                        dst = self.synx.download(url, base_dst)
+                    except Exception as exc:
+                        self.log.warning("картинка %s: %s", url, exc)
+                        dst = None
+                else:
+                    last_err = ""
+                    attempts = [(url, referer), (url, "")]
+                    if thumb:
+                        attempts.append((thumb, "https://www.bing.com/"))
+                    for try_url, ref in attempts:
+                        try:
+                            dst = self._download_web_image(try_url, base_dst,
+                                                           referer=ref)
+                            last_err = ""
+                            break
+                        except Exception as exc:
+                            last_err = str(exc)
+                            dst = None
+                    if dst is None:
+                        self.log.warning("картинка %s: %s", url, last_err)
             if dst and dst.is_file():
                 key = str(dst.resolve())
                 if key not in seen:

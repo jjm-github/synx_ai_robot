@@ -30,6 +30,7 @@ import pdf_cache
 import pipeline_queue
 import publish_flow
 import synx
+import web_images
 import synx_tools
 import script_tools
 import shot_script
@@ -256,6 +257,13 @@ PDF на стандартных страницах, проверит его и �
 LoRA, ноды, модели, ошибки и решения воркфлоу решай через `web_search`
 (DuckDuckGo MCP) и `web_fetch` по самому релевантному URL. Сначала ищи, потом
 читай страницу, затем отвечай конкретными шагами со ссылками.
+
+Картинки из интернета: если просят найти или показать фото, арт или референс —
+вызови `web_image_search`, выбери 1–3 подходящих результата и покажи их через
+`chat_show_image`: source=image_url, caption=title, referer=source_url,
+thumbnail=thumbnail_url (превью — запасной вариант, если полная картинка не
+скачивается). Не выдумывай URL. Если пользователь прислал картинку — рассмотри
+её, опиши, что на ней изображено, и учитывай как референс.
 
 - Не отвечай «я не умею искать в интернете» — инструмент доступен.
 - Не выдумывай названия нод и параметры: если не уверен, ищи.
@@ -1298,9 +1306,39 @@ WEB_TOOLS = [
             "parse_mode": {"type": "string", "enum": ["text", "main", "markdown"], "default": "markdown"},
         }, "required": ["url"]},
     }},
+    {"type": "function", "function": {
+        "name": "web_image_search",
+        "description": ("Search the internet for images by text query (Bing Images). "
+                        "Returns direct image URLs (image_url), titles and source pages. "
+                        "To show a picture in chat, pass its image_url to chat_show_image. "
+                        "Prefer 1-3 relevant images; never invent URLs."),
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string"},
+            "count": {"type": "integer", "default": 6},
+        }, "required": ["query"]},
+    }},
 ]
 
-TOOLS = [IMAGE_TOOL, VERSION_GEN_TOOL, PDF_TOOL, PDF_RENDER_TOOL, VERIFY_PDF_TOOL, REPAIR_PDF_TOOL, DAILY_PDF_TOOL, PUBLISH_TOOL, FFMPEG_TOOL] + TEXT_DOC_TOOLS + COMFY_SERVER_TOOLS + WEB_TOOLS + MCP_TOOLS + SYNX_TOOLS + FS_TOOLS
+CHAT_IMAGE_TOOL = {
+    "type": "function", "function": {
+        "name": "chat_show_image",
+        "description": ("Show an image to the user in the chat: a synx file link "
+                        "(/f/... or /files/<id>), an http(s) image URL or a local "
+                        "file under data/chat. For a web_image_search result pass "
+                        "source=image_url, caption=title, referer=source_url, "
+                        "thumbnail=thumbnail_url (used if the full image refuses)."),
+        "parameters": {"type": "object", "properties": {
+            "source": {"type": "string"},
+            "caption": {"type": "string"},
+            "referer": {"type": "string",
+                        "description": "Source page URL (Referer) for the image"},
+            "thumbnail": {"type": "string",
+                          "description": "Fallback thumbnail URL from the search"},
+        }, "required": ["source"]},
+    },
+}
+
+TOOLS = [IMAGE_TOOL, VERSION_GEN_TOOL, PDF_TOOL, PDF_RENDER_TOOL, VERIFY_PDF_TOOL, REPAIR_PDF_TOOL, DAILY_PDF_TOOL, PUBLISH_TOOL, FFMPEG_TOOL] + TEXT_DOC_TOOLS + COMFY_SERVER_TOOLS + WEB_TOOLS + MCP_TOOLS + SYNX_TOOLS + FS_TOOLS + [CHAT_IMAGE_TOOL]
 
 # Инструменты, которые существуют только в режиме бота (synx:*).
 BOT_ONLY_TOOLS = [
@@ -1331,16 +1369,6 @@ BOT_ONLY_TOOLS = [
             "chat_kind": {"type": "string", "enum": ["entity", "task", "version"]},
             "chat_target": {"type": "string"},
         }, "required": ["project"]},
-    }},
-    {"type": "function", "function": {
-        "name": "chat_show_image",
-        "description": ("Attach an image to the reply in the chat: a synx file link "
-                        "(/f/... or /files/<id>), an http(s) URL or a local file under "
-                        "data/chat. Use it to show a frame, reference or screenshot."),
-        "parameters": {"type": "object", "properties": {
-            "source": {"type": "string"},
-            "caption": {"type": "string"},
-        }, "required": ["source"]},
     }},
 ]
 GEN_RE = re.compile(
@@ -2223,7 +2251,8 @@ def _history_messages(session_id: str) -> list[dict[str, Any]]:
             "чтение проекта, новые комментарии (synx_new_comments), цитирование "
             "со ссылкой, создание сущностей и задач, комментарии в сущность и "
             "задачу, публикация ТЕКСТА версией под задачей (publish_text_document), "
-            "ссылки (synx_link), показ картинок в чат (chat_show_image).\n"
+            "ссылки (synx_link), поиск картинок в интернете (web_image_search) и показ их "
+            "в чате (chat_show_image), описание присланных пользователем картинок.\n"
             "Недоступны и не предлагай: ComfyUI и любые генерации (картинки, видео, "
             "воркфлоу), shell/ffmpeg, запись и удаление файлов, MCP, удаление "
             "сущностей/задач/версий, медиа-публикации и PDF-сборки. Если просят "
@@ -2473,10 +2502,22 @@ QUESTION_RE = re.compile(
     r"подскажи|расскажи|объясни|есть\s+ли|существуют\s+ли)|\?\s*$)", re.I)
 
 
+IMAGE_QUERY_RE = re.compile(
+    r"(найди|найти|покажи|показать|скинь|пришли|поищи|подбери|search|find|show|get)"
+    r".{0,50}(картинк|изображени|фото|фотк|скриншот|пикч|референс|illustration|\bimage\b|photo|picture|\bpic\b)"
+    r"|(картинк|изображени|фото|фотк|скриншот|пикч|иллюстрац|\bimage\b|photo|picture|\bpic\b)"
+    r".{0,50}(найди|найти|покажи|показать|скинь|пришли|поищи|подбери|search|find|show)",
+    re.I)
+
+
 def _web_request(text: str) -> bool:
     """True when the message asks for internet research."""
     t = (text or "").strip()
     if not t:
+        return False
+    # Поиск/показ картинок — через инструменты web_image_search +
+    # chat_show_image в обычном цикле, а не текстовый веб-репост.
+    if IMAGE_QUERY_RE.search(t):
         return False
     if WEB_HINT_RE.search(t):
         return True
@@ -2647,9 +2688,21 @@ def _execute_tool(name: str, args: dict[str, Any], images: list[dict[str, Any]],
         caption = str(args.get("caption") or "").strip()
         if not src:
             return {"error": "source is required"}, [], None
+        bot_session = bot_policy.is_bot_session(session_id)
         if (src.startswith(("http://", "https://"))
                 or src.startswith(("/files/", "/f/", "/api/", "/p/"))):
-            return {"ok": True, "chat_image": {"url": src, "caption": caption}}, [], None
+            img = {"url": src, "caption": caption}
+            if args.get("referer"):
+                img["referer"] = str(args.get("referer")).strip()
+            if args.get("thumbnail"):
+                img["thumbnail"] = str(args.get("thumbnail")).strip()
+            result = {"ok": True, "chat_image": img}
+            gen = []
+            if not bot_session and src.startswith(("http://", "https://")):
+                fname = Path(src.split("?")[0]).name or "image"
+                gen = [{"name": fname, "url": src, "path": "",
+                        "kind": "image"}]
+            return result, gen, None
         path = Path(src).expanduser().resolve()
         try:
             path.relative_to(DATA_DIR.resolve())
@@ -2657,7 +2710,14 @@ def _execute_tool(name: str, args: dict[str, Any], images: list[dict[str, Any]],
             return {"error": "local image must be under data/"}, [], None
         if not path.is_file():
             return {"error": f"image not found: {src}"}, [], None
-        return {"ok": True, "chat_image": {"path": str(path), "caption": caption}}, [], None
+        gen = []
+        if not bot_session:
+            UPLOADS.mkdir(parents=True, exist_ok=True)
+            dst = UPLOADS / f"{uuid.uuid4().hex[:12]}{path.suffix or '.png'}"
+            shutil.copyfile(path, dst)
+            gen = [{"name": dst.name, "path": str(dst),
+                    "url": f"/api/chat/file/uploads/{dst.name}", "kind": "image"}]
+        return {"ok": True, "chat_image": {"path": str(path), "caption": caption}}, gen, None
     if name == "synx_link":
         cfg = load_config()
         base = str(cfg["synx"]["base_url"])
@@ -3255,6 +3315,12 @@ def _execute_tool(name: str, args: dict[str, Any], images: list[dict[str, Any]],
             return {"url": args.get("url"), "content": _mcp_text(d)[:max_len]}, [], None
         except Exception as exc:
             return {"error": str(exc)}, [], None
+    if name == "web_image_search":
+        try:
+            return web_images.search_images(args.get("query") or "",
+                                            int(args.get("count") or 6)), [], None
+        except Exception as exc:
+            return {"error": str(exc)}, [], None
     if name == "mcp_list_tools":
         try:
             server = args.get("server")
@@ -3370,6 +3436,7 @@ def _artifact_events(result: Any, tool_name: str = "",
             "name": Path(src).name,
             "text": img.get("caption") or "Изображение",
             "url": img.get("url"), "path": img.get("path"),
+            "referer": img.get("referer"), "thumbnail": img.get("thumbnail"),
         })
     return out
 
@@ -3732,6 +3799,10 @@ def _tool_stage(name: str, args: dict[str, Any]) -> str:
         return f"Ищу в интернете: {_clip_text(args.get('query'), 80)}"
     if name == "web_fetch":
         return f"Читаю страницу {_clip_text(args.get('url'), 80)}"
+    if name == "web_image_search":
+        return f"Ищу картинки: {_clip_text(args.get('query'), 70)}"
+    if name == "chat_show_image":
+        return f"Показываю картинку{(': ' + _clip_text(args.get('caption'), 60)) if args.get('caption') else ''}"
     if name == "comfyui_status":
         return "Проверяю ComfyUI"
     if name == "mcp_call":
