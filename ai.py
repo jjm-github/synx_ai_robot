@@ -12,6 +12,7 @@ import requests
 from PIL import Image
 
 import console_log
+import llm_control
 from config import DATA_DIR, load_config
 from synx import SynxClient
 
@@ -61,6 +62,8 @@ class AIClient:
                      ) -> tuple[dict[str, Any], dict[str, int]]:
         if not self.ready:
             raise AIError("AI provider is not configured: set base_url, api_key and model")
+        # Глобальный Stop: новые обращения к модели не отправляются.
+        llm_control.check_stop()
         base = str(self.ai["base_url"]).rstrip("/")
         url = base + "/chat/completions"
         headers = {"Authorization": f"Bearer {self.ai['api_key']}", "Content-Type": "application/json"}
@@ -102,6 +105,10 @@ class AIClient:
                               f"токены {tokens_in}/{tokens_out}",
                         model=self.ai.get("model"), tokens_in=tokens_in,
                         tokens_out=tokens_out)
+        llm_control.record_tokens(tokens_in, tokens_out,
+                                  str(self.ai.get("model") or ""))
+        # Если Stop нажали во время запроса — дальше не продолжаем.
+        llm_control.check_stop()
         return msg, {"input": tokens_in, "output": tokens_out}
 
     def chat(self, messages: list[dict[str, Any]],

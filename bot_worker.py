@@ -551,6 +551,30 @@ class ChatEngine:
         except Exception:
             pass
 
+    def stop_all(self) -> None:
+        """Глобальный Stop: все задания и любые обращения к модели."""
+        try:
+            self.s.post(f"{self.base}/api/chat/stop-all", timeout=10)
+        except Exception:
+            pass
+
+    def service(self, session_id: str, since: int = 0, limit: int = 50) -> dict[str, Any]:
+        try:
+            r = self.s.get(f"{self.base}/api/chat/service",
+                           params={"session_id": session_id, "since": int(since),
+                                   "limit": int(limit)}, timeout=10)
+            if r.status_code >= 400:
+                return {}
+            return r.json()
+        except Exception:
+            return {}
+
+    def service_last(self, session_id: str) -> int:
+        try:
+            return int(self.service(session_id, 0, 1).get("last") or 0)
+        except Exception:
+            return 0
+
 
 # --------------------------------------------------------------- worker ----
 
@@ -851,6 +875,70 @@ class BotWorker:
         """Курсив для нового engine (есть control-endpoint), иначе простой текст."""
         return f"*{text}*" if self._control_ok else str(text)
 
+    @staticmethod
+    def _fmt_tokens(n: int) -> str:
+        try:
+            return f"{int(n):,}".replace(",", " ")
+        except Exception:
+            return str(n)
+
+    def _usage_from_job(self, job: dict[str, Any]) -> tuple[int, int]:
+        result = job.get("result") or {}
+        usage = result.get("usage") or {}
+        tin = int(usage.get("input") or 0)
+        tout = int(usage.get("output") or 0)
+        if not (tin or tout):
+            for evt in job.get("events") or []:
+                if isinstance(evt, dict) and evt.get("type") == "step_usage":
+                    tin += int(evt.get("input") or 0)
+                    tout += int(evt.get("output") or 0)
+        return tin, tout
+
+    def _token_line(self, tin: int, tout: int) -> str:
+        if not (tin or tout):
+            return ""
+        return self._stage_fmt(
+            f"⚙ токены: вход {self._fmt_tokens(tin)}, выход {self._fmt_tokens(tout)}")
+
+    def _watch_background_tokens(self, user_id: str, message_id: str,
+                                 session_id: str, baseline: int,
+                                 base_body: str) -> None:
+        """Дописать в сообщение сервисные строки о фоновом расходе токенов."""
+        if not message_id:
+            return
+        seen: set[int] = set()
+        deadline = time.time() + 45
+        while time.time() < deadline and not self.stop_event.is_set():
+            data = self.engine.service(session_id, baseline, 50)
+            events = data.get("events") or []
+            lines: list[str] = []
+            new_any = False
+            for ev in events:
+                try:
+                    eid = int(ev.get("id") or 0)
+                except Exception:
+                    eid = 0
+                if not eid or eid in seen or eid <= baseline:
+                    continue
+                if str(ev.get("label") or "") == "ответ в чате":
+                    continue
+                tin = int(ev.get("tokens_in") or 0)
+                tout = int(ev.get("tokens_out") or 0)
+                if not (tin or tout):
+                    continue
+                seen.add(eid)
+                new_any = True
+                label = str(ev.get("label") or "фон")
+                lines.append(self._stage_fmt(
+                    f"⚙ {label}: вход {self._fmt_tokens(tin)}, "
+                    f"выход {self._fmt_tokens(tout)}"))
+            if lines:
+                self._edit_message(message_id,
+                                   (base_body + "\n\n" + "\n".join(lines)).strip())
+            if new_any:
+                break
+            time.sleep(2)
+
     def _finalize_message(self, user_id: str, message_id: str,
                           body: str, files: list[Path]) -> None:
         limit = int(self.cfg["dialog"].get("max_reply_chars") or 3500)
@@ -914,8 +1002,10 @@ class BotWorker:
             typing_done.set()
             raise
 
+        session_id = self._session_id(payload)
+        service_baseline = self.engine.service_last(session_id)
         try:
-            job_id = self.engine.send(self._session_id(payload), full_text, images,
+            job_id = self.engine.send(session_id, full_text, images,
                                       delegation)
         except Exception:
             typing_done.set()
@@ -931,12 +1021,13 @@ class BotWorker:
         result: dict[str, Any] | None = None
         while True:
             if not stop_sent and self.stop_event.is_set():
-                self.engine.stop(job_id)
+                self.engine.stop_all()
                 stop_sent = True
                 typing_done.set()
             if not stop_sent and dialog_id and self._stop_requested(dialog_id):
                 self.log.info("job %s: запрошен Stop", job_id)
-                self.engine.stop(job_id)
+                # Глобальный Stop: останавливаем все задания и фоновые вызовы модели
+                self.engine.stop_all()
                 stop_sent = True
                 typing_done.set()
             job = self.engine.job(job_id)
@@ -945,7 +1036,7 @@ class BotWorker:
                 result = job
                 break
             if time.time() - started > int(self.cfg["dialog"].get("max_job_sec", 3600)):
-                self.engine.stop(job_id)
+                self.engine.stop_all()
                 raise RuntimeError("превышено время выполнения задания")
             if not stop_sent:
                 changed = False
@@ -967,8 +1058,13 @@ class BotWorker:
         if result is None:
             raise RuntimeError("нет результата задания")
         typing_done.set()
+        tin, tout = self._usage_from_job(result)
+        token_line = self._token_line(tin, tout)
         if stop_sent or result.get("status") == "cancelled":
-            self._edit_message(reply_id, self._stage_fmt("Остановлено."))
+            text = self._stage_fmt("Остановлено.")
+            if token_line:
+                text = text + "\n\n" + token_line
+            self._edit_message(reply_id, text)
             if dialog_id:
                 self.synx.control_ack(dialog_id)
             self.store.mark_seen(message_id)
@@ -982,8 +1078,15 @@ class BotWorker:
         files = (generated + images)[:10]
         if not body and not files:
             body = "Готово."
+        if token_line:
+            body = (body.rstrip() + "\n\n" + token_line).strip()
         self._finalize_message(user_id, reply_id, body, files)
         self.store.mark_seen(message_id)
+        if reply_id and not self.stop_event.is_set():
+            threading.Thread(
+                target=self._watch_background_tokens,
+                args=(user_id, reply_id, session_id, service_baseline, body),
+                daemon=True, name="bot-service-watch").start()
 
     def _download_web_image(self, url: str, dst: Path,
                             referer: str = "") -> Path:

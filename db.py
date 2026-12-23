@@ -156,6 +156,18 @@ def init() -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS llm_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT,
+                label TEXT NOT NULL DEFAULT '',
+                tokens_in INTEGER NOT NULL DEFAULT 0,
+                tokens_out INTEGER NOT NULL DEFAULT 0,
+                model TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'ok',
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_llm_events_session ON llm_events(session_id, id);
+
             CREATE TABLE IF NOT EXISTS project_views (
                 session_id TEXT NOT NULL DEFAULT 'default',
                 project_id TEXT NOT NULL,
@@ -625,6 +637,48 @@ def set_chat_context(session_id: str, markdown: str) -> None:
             (markdown or "", now(), session_id))
 
 
+def add_llm_event(session_id: str | None, label: str, tokens_in: int = 0,
+                  tokens_out: int = 0, model: str = "", status: str = "ok") -> int:
+    return execute(
+        """INSERT INTO llm_events (session_id, label, tokens_in, tokens_out,
+                                   model, status, created_at)
+           VALUES (?,?,?,?,?,?,?)""",
+        (session_id or None, str(label or ""), int(tokens_in or 0),
+         int(tokens_out or 0), str(model or ""), str(status or "ok"), now()),
+    )
+
+
+def list_llm_events(session_id: str | None = None, since: int = 0,
+                    limit: int = 200) -> list[dict[str, Any]]:
+    limit = max(1, min(int(limit or 200), 1000))
+    if session_id:
+        cond = "(session_id=? OR session_id IS NULL)"
+        params: tuple[Any, ...] = (session_id,)
+    else:
+        cond = "session_id IS NULL"
+        params = ()
+    if since and int(since) > 0:
+        return all(
+            f"SELECT * FROM llm_events WHERE {cond} AND id>? ORDER BY id ASC LIMIT ?",
+            (*params, int(since), limit))
+    return all(
+        f"SELECT * FROM (SELECT * FROM llm_events WHERE {cond} "
+        f"ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
+        (*params, limit))
+
+
+def last_llm_event_id(session_id: str | None = None) -> int:
+    if session_id:
+        row = one("SELECT max(id) AS mid FROM llm_events "
+                  "WHERE session_id=? OR session_id IS NULL", (session_id,))
+    else:
+        row = one("SELECT max(id) AS mid FROM llm_events WHERE session_id IS NULL")
+    try:
+        return int((row or {}).get("mid") or 0)
+    except Exception:
+        return 0
+
+
 def get_bot_memory(session_id: str = "default") -> dict[str, Any]:
     """Долговременная сводка диалога бота с конкретным пользователем."""
     return one("SELECT * FROM bot_memory WHERE session_id=?", (session_id,)) or {}
@@ -657,6 +711,7 @@ def messages_for_summary(session_id: str, up_to_id: int = 0,
 def clear_chat(session_id: str = "default") -> None:
     execute("DELETE FROM chat_messages WHERE session_id=?", (session_id,))
     execute("DELETE FROM bot_memory WHERE session_id=?", (session_id,))
+    execute("DELETE FROM llm_events WHERE session_id=?", (session_id,))
 
 
 def list_chat_sessions() -> list[dict[str, Any]]:

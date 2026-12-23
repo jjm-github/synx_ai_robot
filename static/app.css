@@ -359,6 +359,16 @@ textarea.chat-input {
 }
 .chat-tool:disabled { opacity: .45; cursor: default; }
 .chat-send { background: var(--panel); border-color: var(--line2); color: var(--ink); }
+.chat-stop-all {
+  width: auto; padding: 0 8px; font-size: 11px; line-height: 22px;
+  display: inline-flex; align-items: center; gap: 4px; color: var(--ink);
+}
+.chat-service-line {
+  margin: 2px 0 8px 36px; padding: 1px 0;
+  font-size: 11px; font-style: italic; color: var(--muted, #8a8f98);
+  opacity: .85; white-space: pre-wrap;
+}
+.chat-service-line.stopped { color: var(--accent, #d08a3a); opacity: 1; }
 .chat-send svg, .voice-btn svg { display: block; }
 
 .chat-splitter {

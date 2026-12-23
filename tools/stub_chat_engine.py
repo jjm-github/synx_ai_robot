@@ -54,7 +54,7 @@ def send(payload: dict):
                 {"role": "user", "content": text},
                 {"role": "assistant", "content": "Тестовый ответ. Получено: " + _last_line(text)},
             ],
-            "generated": [], "usage": {"input": 0, "output": 0},
+            "generated": [], "usage": {"input": 1234, "output": 56},
         }
     JOBS[jid] = job
     return {"ok": True, "job_id": jid}
@@ -80,7 +80,7 @@ def job(jid: str):
                         {"role": "assistant",
                          "content": "Готово после ожидания. Запрос: " + j["_text"]},
                     ],
-                    "generated": [], "usage": {"input": 0, "output": 0},
+                    "generated": [], "usage": {"input": 1234, "output": 56},
                 }
     return {k: v for k, v in j.items() if not k.startswith("_")}
 
@@ -94,6 +94,22 @@ def stop(jid: str):
         j["status"] = "cancelled"
         j["error"] = "Прервано пользователем"
     return {k: v for k, v in j.items() if not k.startswith("_")}
+
+
+@app.post("/api/chat/stop-all")
+def stop_all():
+    n = 0
+    for j in JOBS.values():
+        if j["status"] == "running":
+            j["status"] = "cancelled"
+            j["error"] = "Остановлено пользователем"
+            n += 1
+    return {"ok": True, "stopped": n, "stopped_all": True}
+
+
+@app.get("/api/chat/service")
+def service(session_id: str = "default", since: int = 0, limit: int = 200):
+    return {"events": [], "last": int(since or 0)}
 
 
 def main() -> int:

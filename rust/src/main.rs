@@ -133,8 +133,10 @@ async fn main() -> anyhow::Result<()> {
     } else if args.no_sidecar {
         ("http://127.0.0.1:8766".to_string(), None)
     } else {
+        // Внутренний порт локального движка — отдельный диапазон (8890+),
+        // чтобы не пересекаться с движками бот-воркеров (8790–8792).
         let internal_port = sidecar::free_port(if args.backend_port == 0 {
-            8790
+            8890
         } else {
             args.backend_port
         })?;

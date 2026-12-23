@@ -40,8 +40,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "projects": ["colossus", "liberia"],
         "scan_workers": 12,
         "include_task_comments": True,
-        "auto_scan": True,
-        "auto_analyze": True,
+        # Автоматический скан/индексация выключены: робот ищет только по запросу.
+        "auto_scan": False,
+        "auto_analyze": False,
+        "auto_analyze_limit": 100,
         "scan_interval_sec": 300,
         "event_interval_sec": 30,
         "event_limit": 200,

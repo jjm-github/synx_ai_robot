@@ -20,6 +20,7 @@ import console_log
 import db
 import doc_flow
 import links
+import llm_control
 import fs_tools
 import mcp_manager
 import mcp_runtime
@@ -3481,14 +3482,25 @@ def maybe_summarize(session_id: str) -> None:
         )
         user = (f"Предыдущая сводка:\n{previous or '(нет)'}\n\n"
                 f"Новые сообщения:\n{transcript}")
+        if llm_control.is_stopped():
+            return
+        usage_token = llm_control.begin("фон: сводка памяти диалога", session_id)
+        usage_status = "ok"
         try:
             text, _ = AIClient(cfg).chat(
                 [{"role": "system", "content": system},
                  {"role": "user", "content": user}],
                 max_tokens=900, extra={"temperature": 0})
+        except llm_control.LLMStopped:
+            usage_status = "stopped"
+            console_log.log("job", "сводка памяти остановлена", session_id=session_id)
+            return
         except Exception as exc:
+            usage_status = "error"
             console_log.log("err", f"память диалога: {exc}", session_id=session_id)
             return
+        finally:
+            llm_control.end(usage_token, usage_status)
         summary = (text or "").strip()[:max_chars]
         if not summary:
             return
@@ -4539,8 +4551,8 @@ class ChatCancelled(RuntimeError):
 
 
 def _check_cancel(job: dict[str, Any]) -> None:
-    if job.get("cancel"):
-        raise ChatCancelled("Прервано пользователем")
+    if job.get("cancel") or llm_control.is_stopped():
+        raise ChatCancelled("Остановлено пользователем")
 
 
 def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]],
@@ -4560,11 +4572,17 @@ def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]],
             job["events"].append(evt)
 
     def run():
+        # Новый запрос пользователя снимает глобальный Stop.
+        llm_control.clear_stop()
         # X-Bot-Dialog на время этого turn'а: инструменты ходят в synx
         # от имени пользователя, который написал боту.
         token = synx.set_delegation((delegation or {}).get("token"))
+        usage_token = llm_control.begin("ответ в чате", session_id)
+        usage_status = "ok"
         try:
             result = chat_turn(session_id, text, images, progress=progress, job=job)
+            if llm_control.is_stopped():
+                raise llm_control.LLMStopped("Остановлено пользователем")
             with _JOBS_LOCK:
                 job["result"] = result
                 job["status"] = "done"
@@ -4573,7 +4591,17 @@ def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]],
             if bot_policy.is_bot_session(session_id):
                 threading.Thread(target=maybe_summarize, args=(session_id,),
                                  daemon=True, name="chat-memory").start()
+        except llm_control.LLMStopped as exc:
+            usage_status = "stopped"
+            with _JOBS_LOCK:
+                job["status"] = "cancelled"
+                job["error"] = str(exc)
+                job["events"].append({"type": "stage", "text": str(exc),
+                                      "seq": len(job["events"]) + 1, "ts": time.time()})
+            console_log.log("job", f"Задание {job_id}: остановлено",
+                            job_id=job_id, session_id=session_id)
         except ChatCancelled as exc:
+            usage_status = "stopped" if llm_control.is_stopped() else "cancelled"
             with _JOBS_LOCK:
                 job["status"] = "cancelled"
                 job["error"] = str(exc)
@@ -4582,6 +4610,7 @@ def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]],
             console_log.log("job", f"Задание {job_id}: прервано пользователем",
                             job_id=job_id, session_id=session_id)
         except Exception as exc:
+            usage_status = "error"
             with _JOBS_LOCK:
                 job["error"] = str(exc)
                 job["status"] = "error"
@@ -4589,6 +4618,7 @@ def start_chat_job(session_id: str, text: str, images: list[dict[str, Any]],
                             session_id=session_id)
         finally:
             synx.reset_delegation(token)
+            llm_control.end(usage_token, usage_status)
 
     threading.Thread(target=run, daemon=True, name="chat-job").start()
     return job_id
@@ -4606,6 +4636,22 @@ def stop_chat_job(job_id: str) -> dict[str, Any] | None:
             console_log.log("job", f"Задание {job['id']}: получен стоп",
                             job_id=job["id"], session_id=job.get("session_id"))
         return {"id": job["id"], "status": job["status"], "cancel": bool(job.get("cancel"))}
+
+
+def stop_all_chat_jobs() -> dict[str, Any]:
+    """Глобальный Stop: остановить все задания и любые обращения к модели."""
+    llm_control.request_stop()
+    stopped = 0
+    with _JOBS_LOCK:
+        for job in _JOBS.values():
+            if job.get("status") == "running":
+                job["cancel"] = True
+                job["events"].append({"type": "stage", "text": "Остановлено пользователем",
+                                      "seq": len(job["events"]) + 1, "ts": time.time()})
+                stopped += 1
+    llm_control.record_stop_event()
+    console_log.log("job", "Stop: все запросы к модели остановлены")
+    return {"ok": True, "stopped": stopped, "stopped_all": True}
 
 
 def get_chat_job(job_id: str) -> dict[str, Any] | None:

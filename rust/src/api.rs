@@ -329,16 +329,6 @@ pub async fn log(State(st): State<AppState>, Query(q): Query<LogQuery>) -> ApiRe
     Ok(ok(json!({ "events": rows })))
 }
 
-// ---- AI ------------------------------------------------------------------
-
-pub async fn ai_test(State(st): State<AppState>) -> ApiResult {
-    let client = crate::ai::AiClient::from_config(&st.0.paths, st.0.http.clone());
-    match client.test().await {
-        Ok(body) => Ok(ok(body)),
-        Err(e) => Err(err(StatusCode::BAD_REQUEST, e.to_string())),
-    }
-}
-
 // ---- задачи ---------------------------------------------------------------
 
 #[derive(Deserialize)]
@@ -508,7 +498,6 @@ pub fn native_routes() -> axum::Router<AppState> {
         .route("/api/chat/context", post(context_set).delete(context_clear))
         .route("/api/chat/clear", post(chat_clear))
         .route("/api/log", get(log))
-        .route("/api/ai/test", post(ai_test))
         .route("/api/tasks", get(tasks))
         .route("/api/tasks/active", get(tasks_active))
         .route("/api/tasks/delete-done", post(tasks_delete_done))

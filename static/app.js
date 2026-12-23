@@ -89,6 +89,64 @@
   // ---------- chat ----------
   var chatAttachments = [];
   var chatSession = "default";
+  var chatService = {};
+  function serviceState(sid) {
+    if (!chatService[sid]) chatService[sid] = {last: 0, events: []};
+    return chatService[sid];
+  }
+  function makeServiceLine(ev) {
+    var el = document.createElement("div");
+    el.className = "chat-service-line" + (ev.status === "stopped" ? " stopped" : "");
+    el.dataset.serviceId = String(ev.id || "");
+    var ic = ev.status === "stopped" ? "⏹" : "⚙";
+    var parts = [ic + " " + (ev.label || "запрос к модели")];
+    var tin = Number(ev.tokens_in || 0), tout = Number(ev.tokens_out || 0);
+    if (tin || tout) parts.push("токены: вход " + fmtJobTokens(tin) + ", выход " + fmtJobTokens(tout));
+    if (ev.model) parts.push(String(ev.model));
+    if (ev.created_at) {
+      var tm = String(ev.created_at).replace("T", " ").slice(11, 19);
+      if (tm) parts.push(tm);
+    }
+    el.textContent = parts.join(" · ");
+    return el;
+  }
+  function renderServiceLinesFor(sid) {
+    var box = $("chat-messages"); if (!box) return;
+    var st = serviceState(sid);
+    st.events.forEach(function (ev) {
+      var id = String(ev.id || "");
+      if (!id || box.querySelector('[data-service-id="' + id + '"]')) return;
+      box.appendChild(makeServiceLine(ev));
+    });
+  }
+  function appendServiceLine(ev) {
+    var box = $("chat-messages"); if (!box) return;
+    var id = String(ev.id || "");
+    if (!id || box.querySelector('[data-service-id="' + id + '"]')) return;
+    var near = chatNearBottom ? chatNearBottom(box) : true;
+    box.appendChild(makeServiceLine(ev));
+    if (near) box.scrollTop = box.scrollHeight;
+  }
+  async function pollChatService() {
+    if (document.hidden) return;
+    var sid = chatSession;
+    var st = serviceState(sid);
+    try {
+      var d = await api("/api/chat/service?session_id=" + encodeURIComponent(sid) +
+                        "&since=" + st.last + "&limit=100");
+      if (chatSession !== sid) return;
+      (d.events || []).forEach(function (ev) {
+        var id = Number(ev.id || 0);
+        if (!id || id <= st.last) return;
+        if (!st.events.some(function (x) { return Number(x.id) === id; })) {
+          st.events.push(ev);
+          appendServiceLine(ev);
+        }
+      });
+      st.last = Math.max(st.last, Number(d.last || 0));
+    } catch (e) { /* тихо: сервисные строки не критичны */ }
+  }
+  setInterval(pollChatService, 2000);
   var chatScrollPositions = {};
 
   function mdHtml(text) {
@@ -397,9 +455,19 @@
     if (wasActive) await loadChat();
   }
   async function loadChat() {
+    var sid = chatSession;
     try {
-      var d = await api("/api/chat/messages?session_id=" + encodeURIComponent(chatSession));
+      var d = await api("/api/chat/messages?session_id=" + encodeURIComponent(sid));
+      if (chatSession !== sid) return;
+      var svc = {events: [], last: 0};
+      try {
+        svc = await api("/api/chat/service?session_id=" + encodeURIComponent(sid) +
+                        "&since=0&limit=40");
+      } catch (e) { svc = {events: [], last: 0}; }
+      if (chatSession !== sid) return;
+      chatService[sid] = {last: Number(svc.last || 0), events: svc.events || []};
       renderChatMessages(d.messages || []);
+      renderServiceLinesFor(sid);
     } catch (e) { toast("Чат: " + e.message, true); }
     renderThinkingForCurrent();
   }
@@ -892,11 +960,13 @@
     setChatRunning(true);
   }
   async function stopChatJob() {
-    var job = currentChatJob();
-    if (!job || !job.id) return;
-    var th = document.querySelector("#chat-thinking .thinking-text"); if (th) th.textContent = "Прерываю...";
-    try { await api("/api/chat/jobs/" + encodeURIComponent(job.id) + "/stop", { method: "POST" }); }
-    catch (e) { toast("Стоп: " + e.message, true); }
+    var th = document.querySelector("#chat-thinking .thinking-text");
+    if (th) th.textContent = "Останавливаю...";
+    try {
+      await api("/api/chat/stop-all", { method: "POST" });
+      toast("Все запросы к модели остановлены");
+      pollChatService();
+    } catch (e) { toast("Стоп: " + e.message, true); }
   }
   async function pollChatJob(jobId, sid) {
     var job = chatJobs[sid];
@@ -1119,6 +1189,7 @@
   loadVoiceStatus();
 
   $("chat-send").addEventListener("click", sendChat);
+  if ($("chat-stop-all")) $("chat-stop-all").addEventListener("click", stopChatJob);
   $("chat-input").addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
   });

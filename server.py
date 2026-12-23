@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import llm_control
 import mimetypes
 import os
 import platform
@@ -32,7 +33,8 @@ from links import task_version_url
 from plan_md import save_plan_markdown
 from chat import (IMAGES as CHAT_IMAGES, UPLOADS as CHAT_UPLOADS,
                   chat_turn, chat_export_markdown, generate_image,
-                  get_chat_job, start_chat_job, stop_chat_job)
+                  get_chat_job, start_chat_job, stop_chat_job,
+                  stop_all_chat_jobs)
 from pipeline import manager
 from synx import SynxClient
 
@@ -197,12 +199,29 @@ def _analyze_publication(pid: int) -> dict[str, Any]:
 
 
 def _auto_analyze(ids: list[int]) -> None:
-    for pid in ids:
-        try:
-            _analyze_publication(pid)
-        except Exception as exc:
-            db.update_publication(pid, status="analysis_error")
-            db.add_event(None, "analysis_error", f"publication {pid}: {exc}")
+    if llm_control.is_stopped():
+        return
+    token = llm_control.begin("фон: разбор комментариев")
+    status = "ok"
+    done = 0
+    try:
+        for pid in ids:
+            if llm_control.is_stopped():
+                status = "stopped"
+                break
+            try:
+                _analyze_publication(pid)
+            except llm_control.LLMStopped:
+                status = "stopped"
+                break
+            except Exception as exc:
+                db.update_publication(pid, status="analysis_error")
+                db.add_event(None, "analysis_error", f"publication {pid}: {exc}")
+            done += 1
+            if done % 10 == 0:
+                llm_control.flush()
+    finally:
+        llm_control.end(token, status)
 
 
 def _scan_once(projects: list[str] | None = None) -> dict[str, Any]:
@@ -261,12 +280,14 @@ def _scan_once(projects: list[str] | None = None) -> dict[str, Any]:
     detail.append({"project": "@p.robot events", "comments": len(event_recs), "new": event_new})
     db.set_meta("last_scan", db.now())
     ready = AIClient(cfg).ready
-    if new_ids and cfg["synx"].get("auto_analyze", True) and ready:
-        threading.Thread(target=_auto_analyze, args=(new_ids,), daemon=True,
+    limit_n = max(1, int(cfg["synx"].get("auto_analyze_limit") or 100))
+    auto_ids = new_ids[:limit_n]
+    if auto_ids and cfg["synx"].get("auto_analyze", False) and ready:
+        threading.Thread(target=_auto_analyze, args=(auto_ids,), daemon=True,
                          name="synx-autoclassify").start()
     return {"ok": True, "comments": total, "new": inserted, "events": len(event_recs),
             "detail": detail,
-            "auto_analyze": len(new_ids) if (cfg["synx"].get("auto_analyze", True) and ready) else 0}
+            "auto_analyze": len(auto_ids) if (cfg["synx"].get("auto_analyze", False) and ready) else 0}
 
 
 def _scanner_loop() -> None:
@@ -299,8 +320,10 @@ def _event_monitor_once() -> dict[str, Any]:
             )
     db.set_meta("last_event_sync", db.now())
     ready = AIClient(cfg).ready
-    if new_ids and cfg["synx"].get("auto_analyze", True) and ready:
-        threading.Thread(target=_auto_analyze, args=(new_ids,), daemon=True,
+    limit_n = max(1, int(cfg["synx"].get("auto_analyze_limit") or 100))
+    auto_ids = new_ids[:limit_n]
+    if auto_ids and cfg["synx"].get("auto_analyze", False) and ready:
+        threading.Thread(target=_auto_analyze, args=(auto_ids,), daemon=True,
                          name="synx-event-autoclassify").start()
     return {"events": len(recs), "new": len(new_ids)}
 
@@ -394,6 +417,14 @@ def _startup():
     # своего движка, чтобы не дублировать работу локального окна.
     if (os.environ.get("IIROBOT_NO_SCAN") or "").strip().lower() in ("1", "true", "yes"):
         console_log.log("job", "сканер synx отключён (IIROBOT_NO_SCAN)")
+        return
+    try:
+        cfg0 = load_config()
+        auto_scan = bool((cfg0.get("synx") or {}).get("auto_scan", False))
+    except Exception:
+        auto_scan = False
+    if not auto_scan:
+        console_log.log("job", "автоскан synx выключен — только по запросу")
         return
     if _scanner_thread is None or not _scanner_thread.is_alive():
         _scanner_thread = threading.Thread(target=_scanner_loop, name="synx-scanner", daemon=True)
@@ -493,10 +524,19 @@ def put_prompt(body: PromptBody):
 
 @app.post("/api/ai/test")
 def ai_test():
+    token = llm_control.begin("проверка AI")
+    status = "ok"
     try:
+        llm_control.check_stop()
         return AIClient().test()
-    except Exception as exc:
+    except llm_control.LLMStopped as exc:
+        status = "stopped"
         raise HTTPException(400, str(exc))
+    except Exception as exc:
+        status = "error"
+        raise HTTPException(400, str(exc))
+    finally:
+        llm_control.end(token, status)
 
 
 @app.get("/api/synx/projects")
@@ -784,6 +824,22 @@ def chat_job_stop(job_id: str):
     if not job:
         raise HTTPException(404, "job not found")
     return job
+
+
+@app.get("/api/chat/service")
+def chat_service(session_id: str = "default", since: int = 0, limit: int = 200):
+    """Сервисные строки о расходе токенов (включая фоновые операции)."""
+    events = db.list_llm_events(session_id=session_id, since=since, limit=limit)
+    last = db.last_llm_event_id(session_id)
+    if events:
+        last = max(last, int(events[-1].get("id") or 0))
+    return {"events": events, "last": max(int(since or 0), last)}
+
+
+@app.post("/api/chat/stop-all")
+def chat_stop_all():
+    """Кнопка Stop: остановить все задания и любые обращения к модели."""
+    return stop_all_chat_jobs()
 
 
 @app.post("/api/chat/upload")

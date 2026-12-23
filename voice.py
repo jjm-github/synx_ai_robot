@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gc
 import json
+import llm_control
 import platform
 import queue
 import subprocess
@@ -414,6 +415,7 @@ class VoiceEngine:
         return dict(self.cfg().get("correct") or {})
 
     def _ollama_correct(self, text: str, c: dict[str, Any]) -> str:
+        llm_control.check_stop()
         base = str(c.get("base_url") or "http://127.0.0.1:11434").rstrip("/")
         model = str(c.get("model") or "qwen2.5:7b-instruct-q4_K_M")
         # Enough room for the same text plus punctuation, but never runaway.
@@ -453,16 +455,27 @@ class VoiceEngine:
         # Disable thinking for the corrector: reasoning models otherwise spend
         # the whole budget on "thinking" and return an empty final message.
         # Retry a couple of times because providers occasionally ignore it.
-        for attempt in range(3):
-            extra = ({"thinking": {"type": "disabled"}}
-                     if attempt < 2 else {"reasoning_effort": "none"})
-            try:
-                out, _ = ai.chat(messages, max_tokens=tokens, extra=extra)
-            except Exception:
-                out = ""
-            if out:
-                break
-        return (out or "").strip()
+        usage_tok = llm_control.begin("голосовая коррекция")
+        status = "ok"
+        try:
+            for attempt in range(3):
+                llm_control.check_stop()
+                extra = ({"thinking": {"type": "disabled"}}
+                         if attempt < 2 else {"reasoning_effort": "none"})
+                try:
+                    out, _ = ai.chat(messages, max_tokens=tokens, extra=extra)
+                except llm_control.LLMStopped:
+                    raise
+                except Exception:
+                    out = ""
+                if out:
+                    break
+            return (out or "").strip()
+        except llm_control.LLMStopped:
+            status = "stopped"
+            raise
+        finally:
+            llm_control.end(usage_tok, status)
 
     def _correct(self, text: str) -> str:
         self._correct_seconds = 0.0
@@ -472,6 +485,8 @@ class VoiceEngine:
         if not bool(cfg.get("llm_correct", True)):
             self._corrector = "off"
             return text
+        if llm_control.is_stopped():
+            return text
         c = self._correct_cfg()
         provider = str(c.get("provider") or "ollama").strip().lower()
         if provider in ("none", "off", "disabled"):
@@ -480,10 +495,14 @@ class VoiceEngine:
         self._corrector = provider
         started = time.time()
         try:
+            llm_control.check_stop()
             if provider == "ollama":
                 out = self._ollama_correct(text, c)
             else:
                 out = self._ai_correct(text)
+        except llm_control.LLMStopped:
+            self._correct_seconds = round(time.time() - started, 3)
+            return text
         except Exception:
             self._correct_seconds = round(time.time() - started, 3)
             return text
@@ -510,6 +529,7 @@ class VoiceEngine:
 
         def worker() -> None:
             try:
+                llm_control.check_stop()
                 base = str(c.get("base_url") or "http://127.0.0.1:11434").rstrip("/")
                 requests.post(base + "/api/chat", json={
                     "model": str(c.get("model") or "qwen2.5:7b-instruct-q4_K_M"),
@@ -519,6 +539,8 @@ class VoiceEngine:
                     "messages": [{"role": "user", "content": "ok"}],
                     "options": {"temperature": 0, "num_predict": 1},
                 }, timeout=min(60.0, float(c.get("timeout", 30))))
+            except llm_control.LLMStopped:
+                pass
             except Exception:
                 pass
             finally:
